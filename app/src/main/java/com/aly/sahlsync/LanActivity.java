@@ -69,6 +69,7 @@ public final class LanActivity extends Activity {
   content.setPadding(padding,padding,padding,padding);
   scroll.addView(content);
   setContentView(scroll);
+  SahlTheme.applySafeInsets(scroll,true);
   content.addView(SahlTheme.label(this,"Sync with my PC",26,SahlTheme.TEXT));
   selectPair=SahlTheme.secondary(this,"",this::choosePair);
   content.addView(selectPair);

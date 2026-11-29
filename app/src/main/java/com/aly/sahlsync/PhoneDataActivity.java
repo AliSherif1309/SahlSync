@@ -45,6 +45,7 @@ public final class PhoneDataActivity extends Activity {
   int pad=SahlTheme.dp(this,20);content.setPadding(pad,pad,pad,pad);
   ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(SahlTheme.TOP);scroll.addView(content);
   setContentView(scroll);
+  SahlTheme.applySafeInsets(scroll,false);
 
   content.addView(SahlTheme.label(this,"Messages & apps",26,SahlTheme.TEXT));
   content.addView(SahlTheme.label(this,"Back up your SMS, MMS, call log and app list. Choose a folder that Sahl Sync already syncs, so backups reach OneDrive or your PC automatically.",14,SahlTheme.MUTED));

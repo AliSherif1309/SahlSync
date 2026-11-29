@@ -267,10 +267,7 @@ public final class MainActivity extends Activity {
   LinearLayout root=new LinearLayout(this);
   root.setOrientation(LinearLayout.VERTICAL);
   root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{SahlTheme.TOP,SahlTheme.BOTTOM}));
-  root.setOnApplyWindowInsetsListener((v,insets)->{
-   v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
-   return insets;
-  });
+  SahlTheme.applySafeInsets(root,true);
 
   LinearLayout header=new LinearLayout(this);
   header.setOrientation(LinearLayout.VERTICAL);
