@@ -44,7 +44,8 @@ public final class SahlCore {
     @Override protected void onCreate(Bundle b) {
       super.onCreate(b);
       final String log = getIntent().getStringExtra("log") != null ? getIntent().getStringExtra("log") : "No report";
-      LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(40, 80, 40, 40);
+      LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(40, 24, 40, 40);
+      SahlTheme.applySafeInsets(box, false);
       TextView title = new TextView(this); title.setText("Sahl crash report"); title.setTextSize(22f); box.addView(title);
       Button copy = new Button(this); copy.setText("Copy report");
       copy.setOnClickListener(v -> {

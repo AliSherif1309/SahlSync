@@ -88,4 +88,21 @@ final class SahlTheme {
   p.setMargins(dp(c,3),dp(c,4),dp(c,3),dp(c,4)); b.setLayoutParams(p);
   b.setOnClickListener(v->click.run()); Fonts.apply(c,b); return b;
  }
+ static void applySafeInsets(android.view.View view,boolean includeIme){
+  final int l=view.getPaddingLeft(),t=view.getPaddingTop(),r=view.getPaddingRight(),b=view.getPaddingBottom();
+  view.setOnApplyWindowInsetsListener((v,insets)->{
+   int il,it,ir,ib;
+   if(android.os.Build.VERSION.SDK_INT>=30){
+    int mask=android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout()|(includeIme?android.view.WindowInsets.Type.ime():0);
+    android.graphics.Insets ins=insets.getInsets(mask);
+    il=ins.left;it=ins.top;ir=ins.right;ib=ins.bottom;
+   }else{
+    il=insets.getSystemWindowInsetLeft();it=insets.getSystemWindowInsetTop();
+    ir=insets.getSystemWindowInsetRight();ib=insets.getSystemWindowInsetBottom();
+   }
+   v.setPadding(l+il,t+it,r+ir,b+ib);
+   return insets;
+  });
+  view.requestApplyInsets();
+ }
 }
