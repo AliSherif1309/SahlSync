@@ -10,6 +10,8 @@ import org.json.JSONObject;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner.class)
+@org.robolectric.annotation.Config(sdk=34)
 public class BackgroundSafetyTest {
  private byte[] zip(int count,int size)throws Exception{
   ByteArrayOutputStream bytes=new ByteArrayOutputStream();
