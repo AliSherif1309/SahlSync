@@ -56,10 +56,9 @@ final class FolderSync {
   File[] files=cache.listFiles();if(files==null)return;
   long now=System.currentTimeMillis();
   for(File file:files)for(String prefix:prefixes)
-   if(file.isFile()&&file.getName().startsWith(prefix)&&file.getName().endsWith(".tmp")&&file.lastModified()>0&&now-file.lastModified()>TEMP_MAX_AGE)file.delete();
+   if(file.isFile()&&file.getName().matches(java.util.regex.Pattern.quote(prefix)+"[0-9]+\\.tmp")&&file.lastModified()>0&&now-file.lastModified()>TEMP_MAX_AGE)file.delete();
  }
- // Only generated, UUID-qualified names are eligible. Never prune the sole recovery copy
- // when an interrupted publication has left the original name absent.
+ // Only generated, UUID-qualified names are eligible; keep the newest recovery copies.
  static void maintainRecovery(Context context,Uri parent)throws IOException{
   List<DocumentFile> files=new ArrayList<>();
   Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(parent,DocumentsContract.getDocumentId(parent));
@@ -72,8 +71,6 @@ final class FolderSync {
  static void maintainRecovery(DocumentFile[] children){
   Map<String,List<DocumentFile>> groups=new HashMap<>();
 
-  Set<String> names=new HashSet<>();
-  for(DocumentFile file:children)if(file.getName()!=null)names.add(file.getName());
   long now=System.currentTimeMillis();
   for(DocumentFile file:children){
    if(!file.isFile())continue;
@@ -491,7 +488,7 @@ final class FolderSync {
    String previous=null;
    Uri preserved=null;
    if(original!=null){
-    previous=HISTORY_PREFIX+UUID.randomUUID()+"-"+name;
+    previous=HISTORY_PREFIX+UUID.randomUUID()+"-"+name.substring(0,Math.min(80,name.length()));
     preserved=DocumentsContract.renameDocument(resolver,original.uri,previous);
     if(preserved==null)throw new LocalConflict("Phone storage cannot preserve the previous copy.");
    }

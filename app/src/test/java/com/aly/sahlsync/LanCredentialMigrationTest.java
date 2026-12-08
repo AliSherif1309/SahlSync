@@ -30,7 +30,7 @@ public class LanCredentialMigrationTest {
   assertEquals(code,pairs.get("id").code);
   assertTrue(pairs.get("id").legacyArchive);assertTrue(pairs.get("id").ready());
   assertFalse(prefs.contains("folderPairs"));assertFalse(prefs.contains("code"));
-  assertFalse(Files.readString(file.toPath(),java.nio.charset.StandardCharsets.ISO_8859_1).contains(code));
+  assertFalse(new String(Files.readAllBytes(file.toPath()),java.nio.charset.StandardCharsets.ISO_8859_1).contains(code));
   assertEquals(code,new LanPairs(prefs,file,codec).get("id").code);
  }
  @Test public void failedEncryptionPreservesPlaintextForRetry()throws Exception{

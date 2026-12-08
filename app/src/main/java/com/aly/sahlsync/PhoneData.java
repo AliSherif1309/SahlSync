@@ -135,8 +135,7 @@ final class PhoneData {
 
  /** Needs Sahl Sync to be the default SMS app (Android rule) for messages; calls only need the call-log permission. */
  String importMessages(Uri backup,boolean messages,boolean calls)throws Exception{
-  File work=new File(context.getCacheDir(),"restore");
-  deleteTree(work);work.mkdirs();
+  File work=java.nio.file.Files.createTempDirectory(context.getCacheDir().toPath(),"phone-restore-").toFile();
   try{
    unzip(backup,work);
    int sms=0,mms=0,callCount=0,skipped=0;
@@ -381,15 +380,9 @@ final class PhoneData {
 
  /** Reads a saved app list and marks which apps are not installed on this phone. */
  List<App> readAppList(Uri file)throws Exception{
-  StringBuilder text=new StringBuilder();
-  try(BufferedReader in=new BufferedReader(new InputStreamReader(resolver.openInputStream(file),StandardCharsets.UTF_8))){
-   char[] buffer=new char[8192];int n;
-   while((n=in.read(buffer))!=-1){
-    if(text.length()+n>MAX_APP_LIST_BYTES)throw new IOException("App list is too large.");
-    text.append(buffer,0,n);
-   }
-  }
-  JSONArray list=new JSONObject(text.toString()).getJSONArray("apps");
+  String text;
+  try(InputStream in=resolver.openInputStream(file)){text=readAppListText(in);}
+  JSONArray list=new JSONObject(text).getJSONArray("apps");
   if(list.length()>MAX_APPS)throw new IOException("App list has too many entries.");
   PackageManager pm=context.getPackageManager();
   List<App> apps=new ArrayList<>();
@@ -400,6 +393,16 @@ final class PhoneData {
    apps.add(new App(a.optString("name"),a.getString("package"),a.optString("version"),a.optString("installer"),installed));
   }
   return apps;
+ }
+
+ static String readAppListText(InputStream in)throws IOException{
+  if(in==null)throw new IOException("Could not open app list");
+  ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;
+  while((n=in.read(buffer))!=-1){
+   if(bytes.size()+n>MAX_APP_LIST_BYTES)throw new IOException("App list is too large.");
+   bytes.write(buffer,0,n);
+  }
+  return new String(bytes.toByteArray(),StandardCharsets.UTF_8);
  }
 
  private void write(DocumentFile folder,String mime,String name,String text)throws IOException{

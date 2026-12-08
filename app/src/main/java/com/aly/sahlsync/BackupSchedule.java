@@ -25,6 +25,20 @@ final class BackupSchedule {
   return new Operation[]{manager.cancelUniqueWork("scheduled-"+id),manager.cancelAllWorkByTag(tag(id))};
  }
 
+ static void reconcile(Context context,JSONObject pair)throws Exception{
+  if(!pair.optBoolean("enabled",true))return;
+  if(pair.optBoolean("daily")){restore(context,pair);return;}
+  String generation=pair.optString("scheduleGeneration");
+  if(generation.isEmpty())return;
+  for(WorkInfo work:WorkManager.getInstance(context).getWorkInfosByTag(tag(pair.optString("id"))).get()){
+   if(!work.getTags().contains(generation))continue;
+   if(!work.getState().isFinished())return;
+   // A completed one-off schedule must not run again after every reboot.
+   if(pair.optLong("scheduleInterval")==0&&pair.optInt("scheduleDays")==0&&work.getState()==WorkInfo.State.SUCCEEDED)return;
+  }
+  restore(context,pair);
+ }
+
  static void restore(Context context,JSONObject pair)throws Exception{
   if(!pair.optBoolean("enabled",true))return;
   if(pair.optBoolean("daily")){

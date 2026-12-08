@@ -13,7 +13,7 @@ public final class BootRecoveryReceiver extends BroadcastReceiver {
     try{UpdateCheckReceiver.rearm(app);}catch(Exception error){android.util.Log.w("SahlSync","Could not re-arm update checks",error);}
     try{
      JSONArray pairs=Store.pairs(app);
-     for(int i=0;i<pairs.length();i++)try{BackupSchedule.restore(app,pairs.getJSONObject(i));}
+     for(int i=0;i<pairs.length();i++)try{BackupSchedule.reconcile(app,pairs.getJSONObject(i));}
       catch(Exception error){android.util.Log.w("SahlSync","Could not restore cloud schedule",error);}
     }catch(Exception error){android.util.Log.w("SahlSync","Could not read cloud schedules",error);}
     try{for(LanPairs.Pair pair:LanPairs.open(app).list())LanWorker.schedule(app,pair);}

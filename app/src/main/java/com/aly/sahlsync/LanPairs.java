@@ -30,7 +30,6 @@ final class LanPairs {
   }
  };}
  private Codec codec()throws Exception{return codec!=null?codec:credentialCodec(GoogleAuth.storageKey("sahl_sync_lan_credentials"));}
- LanPairs(SharedPreferences settings){this(settings,null,null);}
  static LanPairs open(Context context){return new LanPairs(context.getSharedPreferences("lan-sync",Context.MODE_PRIVATE),new java.io.File(context.getNoBackupFilesDir(),"lan-pairs.enc"),null);}
 
  static final class Pair {
@@ -60,9 +59,9 @@ final class LanPairs {
   synchronized(LanPairs.class){
    List<Pair> pairs=new ArrayList<>();
    String stored;
-   boolean migrate=encrypted!=null&&!encrypted.exists();
+   boolean migrate=!encrypted.exists()||settings.contains("folderPairs")||settings.contains("code");
    try{
-    stored=encrypted!=null&&encrypted.exists()?new String(codec().decrypt(java.nio.file.Files.readAllBytes(encrypted.toPath())),java.nio.charset.StandardCharsets.UTF_8):settings.getString("folderPairs",null);
+    stored=encrypted.exists()?new String(codec().decrypt(java.nio.file.Files.readAllBytes(encrypted.toPath())),java.nio.charset.StandardCharsets.UTF_8):settings.getString("folderPairs",null);
    }catch(Exception error){throw new JSONException("Could not decrypt LAN credentials; stored data has been kept.");}
    if(stored==null){
     Pair first=new Pair(UUID.randomUUID().toString(),"Folder pair 1");
@@ -144,19 +143,17 @@ final class LanPairs {
    .put("code",p.code).put("tree",p.tree).put("mode",p.mode).put("result",p.result)
    .put("archiveKey",p.archiveKey).put("legacyArchive",p.legacyArchive).put("lastCompleted",p.lastCompleted)
    .put("autoMinutes",p.autoMinutes).put("autoTime",p.autoTime).put("deletions",p.deletions).put("autoCharging",p.autoCharging));
-  if(encrypted!=null){
+  {
    try{
     byte[] raw=codec().encrypt(items.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     java.io.File temp=java.io.File.createTempFile("lan-pairs-",".tmp",encrypted.getParentFile());
     try{
      try(java.io.FileOutputStream out=new java.io.FileOutputStream(temp)){out.write(raw);out.getFD().sync();}
-     android.system.Os.rename(temp.getAbsolutePath(),encrypted.getAbsolutePath());
+     java.nio.file.Files.move(temp.toPath(),encrypted.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }finally{temp.delete();}
     if(!settings.edit().remove("folderPairs").remove("code").commit())throw new java.io.IOException("Could not remove legacy LAN credentials");
     return;
    }catch(Exception error){throw new JSONException("Could not securely save LAN credentials; legacy data has been kept.");}
   }
-  if(!settings.edit().putString("folderPairs",items.toString()).commit())
-   throw new JSONException("Could not save Wi-Fi folder pairs");
  }
 }
