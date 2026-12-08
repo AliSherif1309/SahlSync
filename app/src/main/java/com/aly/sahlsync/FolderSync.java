@@ -174,9 +174,8 @@ final class FolderSync {
   boolean phoneUnchanged=phone!=null&&receipt!=null&&phone.modified>0
    &&phone.modified==receipt.optLong("phoneModified",-1)&&phone.size==receipt.optLong("size",-2);
   // Small files can be overwritten in place without a visible SAF timestamp or size change.
-  CloudDrive.LocalDigest verifiedPhone=null;
   if(phoneUnchanged&&phone.size<=2L*1024*1024){
-   verifiedPhone=digestPhone(phone.uri,false,false);
+   CloudDrive.LocalDigest verifiedPhone=digestPhone(phone.uri,false,false);
    phoneUnchanged=verifiedPhone.sha256.equals(receipt.optString("hash"));
   }
   switch(pair.syncDeletions?direction.deletion(phone!=null,cloud!=null,receipt!=null,phoneUnchanged,cloudUnchanged):SyncDirection.Deletion.NONE){
@@ -296,7 +295,7 @@ final class FolderSync {
  }
 
  private void remember(String path,String name,VersionedBackup.Item item,String hash,long phoneModified)throws Exception{
-  Store.receipt(context,pairId,path,name,new VersionedBackup.Receipt(item.id,item.tag,hash,item.size),phoneModified);
+  Store.receipt(context,pairId,path,name,new VersionedBackup.Receipt(item.id,item.tag,hash,item.size,item.fingerprint),phoneModified);
  }
 
  private boolean deleteCloudFolder(CloudDrive.RemoteItem folder,String relative,Map<String,JSONObject> known)throws Exception{
