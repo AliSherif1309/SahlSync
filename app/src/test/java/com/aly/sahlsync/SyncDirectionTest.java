@@ -2,6 +2,14 @@ package com.aly.sahlsync;
 import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 public class SyncDirectionTest {
+ @Test public void receiptOverridesClockSkew(){
+  assertEquals(SyncDirection.Action.UPLOAD,SyncDirection.NEWEST.choose(true,true,false,110,130,true,true,false));
+  assertEquals(SyncDirection.Action.UNCHANGED,SyncDirection.NEWEST.choose(true,true,true,110,130,true,false,false));
+  assertEquals(SyncDirection.Action.DOWNLOAD,SyncDirection.NEWEST.choose(true,true,false,130,110,true,false,true));
+  assertEquals(SyncDirection.Action.DOWNLOAD,SyncDirection.NEWEST.choose(true,true,false,110,130,true,true,true));
+  assertEquals(SyncDirection.Action.DOWNLOAD,SyncDirection.NEWEST.choose(true,true,false,110,130,false,true,false));
+  assertEquals(SyncDirection.Action.CONFLICT,SyncDirection.UPLOAD.choose(true,true,false,110,130,true,false,true));
+ }
  @Test public void newestChoosesEitherDirection(){
   assertEquals(SyncDirection.Action.DOWNLOAD,SyncDirection.NEWEST.choose(true,true,false,10,20));
   assertEquals(SyncDirection.Action.UPLOAD,SyncDirection.NEWEST.choose(true,true,false,20,10));

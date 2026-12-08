@@ -6,12 +6,14 @@ import java.io.*;
 final class VersionedBackup {
  enum Outcome { CREATED, UPDATED, UNCHANGED, CONFLICT }
  static final class Item {
-  final String id,tag;final long size;
-  Item(String id,String tag,long size){this.id=id;this.tag=tag;this.size=size;}
+  final String id,tag,fingerprint;final long size;
+  Item(String id,String tag,long size){this(id,tag,size,"");}
+  Item(String id,String tag,long size,String fingerprint){this.id=id;this.tag=tag;this.size=size;this.fingerprint=fingerprint==null?"":fingerprint;}
  }
  static final class Receipt {
-  final String id,tag,hash;final long size;
-  Receipt(String id,String tag,String hash,long size){this.id=id;this.tag=tag;this.hash=hash;this.size=size;}
+  final String id,tag,hash,fingerprint;final long size;
+  Receipt(String id,String tag,String hash,long size){this(id,tag,hash,size,"");}
+  Receipt(String id,String tag,String hash,long size,String fingerprint){this.id=id;this.tag=tag;this.hash=hash;this.size=size;this.fingerprint=fingerprint==null?"":fingerprint;}
  }
  interface Backend {
   default Item resumeCreate(String name,File source,String hash)throws Exception{return null;}
@@ -47,7 +49,7 @@ final class VersionedBackup {
   if(!remote.id.equals(updated.id))throw new IOException("Provider replaced file identity unexpectedly");
   return result(Outcome.UPDATED,updated,localHash);
  }
- private static Result result(Outcome outcome,Item item,String hash){return new Result(outcome,new Receipt(item.id,item.tag,hash,item.size));}
+ private static Result result(Outcome outcome,Item item,String hash){return new Result(outcome,new Receipt(item.id,item.tag,hash,item.size,item.fingerprint));}
  static String snapshotHash(String name){
   java.util.regex.Matcher match=java.util.regex.Pattern.compile("[0-9]{1,16}-[0-9a-f-]{36}-([0-9a-f]{64})\\.snapshot").matcher(name);
   return match.matches()?match.group(1):null;

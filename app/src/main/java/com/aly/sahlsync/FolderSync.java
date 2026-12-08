@@ -173,6 +173,11 @@ final class FolderSync {
    &&cloud.size==receipt.optLong("size",-2);
   boolean phoneUnchanged=phone!=null&&receipt!=null&&phone.modified>0
    &&phone.modified==receipt.optLong("phoneModified",-1)&&phone.size==receipt.optLong("size",-2);
+  // Small files can be overwritten in place without a visible SAF timestamp or size change.
+  if(phoneUnchanged&&phone.size<=2L*1024*1024){
+   CloudDrive.LocalDigest verifiedPhone=digestPhone(phone.uri,false,false);
+   phoneUnchanged=verifiedPhone.sha256.equals(receipt.optString("hash"));
+  }
   switch(pair.syncDeletions?direction.deletion(phone!=null,cloud!=null,receipt!=null,phoneUnchanged,cloudUnchanged):SyncDirection.Deletion.NONE){
    case DELETE_CLOUD: deleteCloud(remoteFolderId,name,path,cloud,receipt);return;
    case DELETE_PHONE: deletePhone(remoteFolderId,name,path,phone);return;
@@ -207,7 +212,12 @@ final class FolderSync {
    }
    boolean same=localHash!=null&&localHash.equals(remoteHash)&&phoneDigest.size==remote.size;
    long cloudModified=cloud==null?0:cloud.modifiedMillis;
-   SyncDirection.Action action=direction.choose(phone!=null,remote!=null,same,phone==null?0:phone.modified,cloudModified);
+   String receiptHash=receipt==null?"":receipt.optString("hash");
+   boolean known=phone!=null&&remote!=null&&!receiptHash.isEmpty();
+   boolean localChanged=known&&!receiptHash.equals(localHash);
+   boolean remoteChanged=known&&!receiptHash.equals(remoteHash);
+   SyncDirection.Action action=direction.choose(phone!=null,remote!=null,same,phone==null?0:phone.modified,cloudModified,
+    known,localChanged,remoteChanged);
    switch(action){
     case SKIP: return;
     case CONFLICT: conflict(path,"Different copies. Check their modification times before replacing either.");return;
@@ -285,7 +295,7 @@ final class FolderSync {
  }
 
  private void remember(String path,String name,VersionedBackup.Item item,String hash,long phoneModified)throws Exception{
-  Store.receipt(context,pairId,path,name,new VersionedBackup.Receipt(item.id,item.tag,hash,item.size),phoneModified);
+  Store.receipt(context,pairId,path,name,new VersionedBackup.Receipt(item.id,item.tag,hash,item.size,item.fingerprint),phoneModified);
  }
 
  private boolean deleteCloudFolder(CloudDrive.RemoteItem folder,String relative,Map<String,JSONObject> known)throws Exception{

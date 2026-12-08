@@ -33,6 +33,14 @@ public class VersionedBackupTest {
   assertEquals(0,b.lookups);
   assertEquals(0,b.uploads);
  }
+ @Test public void returnedFingerprintIsIncludedInReceipt()throws Exception{
+  Backend b=new Backend("");
+  b.resumed=new VersionedBackup.Item("file-1","finished-tag",source.length(),"provider-hash");
+  VersionedBackup.Receipt saved=VersionedBackup.backup(b,"report.txt",source,hash("new"),null).receipt;
+  assertEquals("file-1",saved.id);assertEquals("finished-tag",saved.tag);
+  assertEquals("provider-hash",saved.fingerprint);assertEquals(hash("new"),saved.hash);
+  assertEquals(source.length(),saved.size);
+ }
  @Test public void emptyCloudFileWithoutSessionStillConflicts()throws Exception{
   Backend b=new Backend("");
   VersionedBackup.Result result=VersionedBackup.backup(b,"report.txt",source,hash("new"),null);
