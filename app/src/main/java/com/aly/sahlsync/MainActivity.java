@@ -35,7 +35,7 @@ public final class MainActivity extends Activity {
  private String pendingSnapshotName;
  @Override public void onCreate(Bundle saved){
   SahlCore.catchCrashes(this);
-  super.onCreate(saved);if(saved!=null){pendingLocal=saved.getString("local");pendingWriteTree=saved.getString("writePair");activeTab=saved.getInt("activeTab",0);}
+  super.onCreate(saved);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);if(saved!=null){pendingLocal=saved.getString("local");pendingWriteTree=saved.getString("writePair");activeTab=saved.getInt("activeTab",0);folderQuery=saved.getString("folderQuery","");openFolder=saved.getString("openFolder");editingPair=saved.getString("editingPair");}
   if(saved!=null){String cached=saved.getString("snapshot");if(cached!=null){java.io.File file=new java.io.File(cached);try{if(file.getCanonicalFile().getParentFile().equals(getCacheDir().getCanonicalFile()))pendingSnapshot=file;}catch(java.io.IOException ignored){}}pendingSnapshotName=saved.getString("snapshotName");}
   Store.prefs(this).registerOnSharedPreferenceChangeListener(historyListener);
   googleAccounts=GoogleAuth.accounts(this);
@@ -267,7 +267,6 @@ public final class MainActivity extends Activity {
   LinearLayout root=new LinearLayout(this);
   root.setOrientation(LinearLayout.VERTICAL);
   root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{SahlTheme.TOP,SahlTheme.BOTTOM}));
-  SahlTheme.applySafeInsets(root,true);
 
   LinearLayout header=new LinearLayout(this);
   header.setOrientation(LinearLayout.VERTICAL);
@@ -377,6 +376,8 @@ public final class MainActivity extends Activity {
 
   content=root;
   setContentView(root);
+  SahlTheme.applySafeInsets(root,true);
+  SahlTheme.applySystemBarAppearance(this);
   selectTab(activeTab);
   Tr.tree(this,root);
  }
@@ -461,12 +462,13 @@ public final class MainActivity extends Activity {
     LinearLayout actions=new LinearLayout(this);
     actions.setOrientation(LinearLayout.VERTICAL);
     actions.setVisibility(id.equals(openFolder)?View.VISIBLE:View.GONE);
-    Button toggle=SahlTheme.compactSecondary(this,"Settings & history"+(id.equals(openFolder)?"  ▴":"  ▾"),()->{});
+    Button toggle=SahlTheme.compactSecondary(this,"Settings & history",()->{});
+    toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,id.equals(openFolder)?R.drawable.ic_expand_less:R.drawable.ic_expand_more,0);
     toggle.setOnClickListener(view->{
      boolean expanded=actions.getVisibility()!=View.VISIBLE;
      openFolder=expanded?id:null;
      actions.setVisibility(expanded?View.VISIBLE:View.GONE);
-     toggle.setText(Tr.t(this,"Settings & history")+(expanded?"  ▴":"  ▾"));
+     toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,expanded?R.drawable.ic_expand_less:R.drawable.ic_expand_more,0);
     });
     entry.addView(toggle);
     entry.addView(actions);
@@ -607,7 +609,7 @@ public final class MainActivity extends Activity {
    CheckBox wifi=new CheckBox(this);wifi.setText("Unmetered network only");wifi.setChecked(pair.optBoolean("unmetered",true));form.addView(wifi);
    CheckBox charging=new CheckBox(this);charging.setText("Only while charging");charging.setChecked(pair.optBoolean("charging"));form.addView(charging);
    form.addView(SahlTheme.label(this,"Folders",16,SahlTheme.TEXT));
-   final AlertDialog[] holder=new AlertDialog[1];
+   final SahlTheme.SahlDialog[] holder=new SahlTheme.SahlDialog[1];
    form.addView(SahlTheme.secondary(this,"Change phone folder",()->{
     editingPair=original.optString("id");if(holder[0]!=null)holder[0].dismiss();
     pickPhoneFolder(45,Uri.parse(pair.optString("local")));
@@ -630,9 +632,9 @@ public final class MainActivity extends Activity {
    notify.setChecked(pair.optBoolean("notify",true));form.addView(notify);
    ScheduleEditor schedule=new ScheduleEditor(this,form,pair);
    ScrollView scroll=new ScrollView(this);scroll.addView(form);
-   AlertDialog dialog=Tr.builder(this).setTitle("Edit backup settings").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+   SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle("Edit backup settings").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
    holder[0]=dialog;
-   dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+   dialog.setOnShowListener(ignored->dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
     try{String title=name.getText().toString().trim();if(title.isEmpty()){name.setError("Enter a backup name");return;}
      if(!applyDirection(pair,direction))return;
      pair.put("name",title).put("exclude",exclude.getText().toString()).put("unmetered",wifi.isChecked()).put("charging",charging.isChecked())
@@ -921,8 +923,8 @@ public final class MainActivity extends Activity {
   Spinner direction=addDirection(form,"upload");
   ScheduleEditor schedule=new ScheduleEditor(this,form,new JSONObject());
   ScrollView scroll=new ScrollView(this);scroll.addView(form);
-  AlertDialog dialog=Tr.builder(this).setTitle("Create folder backup").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
-  dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+  SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle("Create folder backup").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+  dialog.setOnShowListener(ignored->dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
    try{String title=name.getText().toString().trim();if(title.isEmpty()){name.setError("Enter a backup name");return;}
     JSONObject pair=new JSONObject().put("id",UUID.randomUUID().toString()).put("name",title).put("provider",provider.id).put("local",pendingLocal).put("remote",remote).put("remoteName",remoteName).put("account",accountId).put("accountLabel",accountLabel).put("exclude",exclude.getText().toString()).put("unmetered",wifi.isChecked()).put("charging",charging.isChecked());
     if(!applyDirection(pair,direction))return;
@@ -1016,6 +1018,6 @@ public final class MainActivity extends Activity {
   }).setNegativeButton("Cancel",null).show();
  }
  private void message(String text){if(!isFinishing()&&!isDestroyed())Tr.builder(this).setMessage(text).setPositiveButton("OK",null).show();}
- @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("activeTab",activeTab);out.putString("local",pendingLocal);out.putString("writePair",pendingWriteTree);if(pendingSnapshot!=null)out.putString("snapshot",pendingSnapshot.getAbsolutePath());out.putString("snapshotName",pendingSnapshotName);}
+ @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("activeTab",activeTab);out.putString("local",pendingLocal);out.putString("writePair",pendingWriteTree);out.putString("folderQuery",folderQuery);out.putString("openFolder",openFolder);out.putString("editingPair",editingPair);if(pendingSnapshot!=null)out.putString("snapshot",pendingSnapshot.getAbsolutePath());out.putString("snapshotName",pendingSnapshotName);}
  @Override protected void onDestroy(){for(Runnable remove:unwatch)remove.run();unwatch.clear();Store.prefs(this).unregisterOnSharedPreferenceChangeListener(historyListener);io.shutdown();super.onDestroy();}
 }

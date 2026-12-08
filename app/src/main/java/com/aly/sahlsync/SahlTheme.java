@@ -105,4 +105,82 @@ final class SahlTheme {
   });
   view.requestApplyInsets();
  }
+ /** Platform dialog with the shared Sahl palette and font. */
+ static final class BoundedScrollView extends ScrollView {
+  BoundedScrollView(Context c){super(c);}
+  @Override protected void onMeasure(int width,int height){
+   int max=Math.round(getResources().getDisplayMetrics().heightPixels*0.48f);
+   super.onMeasure(width,android.view.View.MeasureSpec.makeMeasureSpec(max,android.view.View.MeasureSpec.AT_MOST));
+  }
+ }
+ static final class SahlDialog extends android.app.Dialog {
+  private final java.util.Map<Integer,Button> buttons=new java.util.HashMap<>();
+  SahlDialog(Context c){super(c);}
+  Button getButton(int which){return buttons.get(which);}
+  @Override public void show(){super.show();if(getWindow()!=null)getWindow().setLayout(-1,-2);}
+ }
+ static final class DialogBuilder {
+  private final Context c;
+  private CharSequence title,message,positive,negative,neutral;
+  private android.content.DialogInterface.OnClickListener positiveClick,negativeClick,neutralClick,itemClick;
+  private android.content.DialogInterface.OnMultiChoiceClickListener multiClick;
+  private CharSequence[] items;
+  private boolean[] checked;
+  private int selected=-1;
+  private boolean single;
+  private boolean cancelable=true;
+  private android.view.View custom;
+  DialogBuilder(Context context){c=context;}
+  DialogBuilder setCancelable(boolean value){cancelable=value;return this;}
+  DialogBuilder setTitle(CharSequence value){title=value;return this;}
+  DialogBuilder setMessage(CharSequence value){message=value;return this;}
+  DialogBuilder setView(android.view.View value){custom=value;return this;}
+  DialogBuilder setPositiveButton(CharSequence text,android.content.DialogInterface.OnClickListener click){positive=text;positiveClick=click;return this;}
+  DialogBuilder setNegativeButton(CharSequence text,android.content.DialogInterface.OnClickListener click){negative=text;negativeClick=click;return this;}
+  DialogBuilder setNeutralButton(CharSequence text,android.content.DialogInterface.OnClickListener click){neutral=text;neutralClick=click;return this;}
+  DialogBuilder setItems(CharSequence[] values,android.content.DialogInterface.OnClickListener click){items=values;itemClick=click;return this;}
+  DialogBuilder setSingleChoiceItems(CharSequence[] values,int index,android.content.DialogInterface.OnClickListener click){items=values;selected=index;single=true;itemClick=click;return this;}
+  DialogBuilder setMultiChoiceItems(CharSequence[] values,boolean[] state,android.content.DialogInterface.OnMultiChoiceClickListener click){items=values;checked=state;multiClick=click;return this;}
+  private void action(SahlDialog dialog,LinearLayout actions,int id,CharSequence text,android.content.DialogInterface.OnClickListener click){
+   if(text==null)return;
+   Button button=id==android.content.DialogInterface.BUTTON_POSITIVE?SahlTheme.button(c,text.toString(),()->{}):SahlTheme.secondary(c,text.toString(),()->{});
+   button.setOnClickListener(v->{if(click!=null)click.onClick(dialog,id);dialog.dismiss();});
+   actions.addView(button);dialog.buttons.put(id,button);
+  }
+  SahlDialog create(){
+   SahlDialog dialog=new SahlDialog(c);dialog.setCancelable(cancelable);
+   LinearLayout panel=new LinearLayout(c);panel.setOrientation(LinearLayout.VERTICAL);panel.setBackground(rounded(c,PANEL));
+   int pad=dp(c,20);panel.setPadding(pad,pad,pad,pad);
+   if(title!=null)panel.addView(label(c,title.toString(),21,TEXT));
+   ScrollView scroller=new BoundedScrollView(c);scroller.setFillViewport(false);
+   LinearLayout body=new LinearLayout(c);body.setOrientation(LinearLayout.VERTICAL);
+   if(message!=null)body.addView(label(c,message.toString(),15,TEXT));
+   if(custom!=null)body.addView(custom);
+   if(items!=null)for(int i=0;i<items.length;i++){
+    final int index=i;
+    if(checked!=null){
+     CheckBox box=new CheckBox(c);box.setText(Tr.t(c,items[i]));box.setTextColor(TEXT);box.setChecked(checked[i]);Fonts.apply(c,box);
+     box.setOnCheckedChangeListener((v,on)->{checked[index]=on;if(multiClick!=null)multiClick.onClick(dialog,index,on);});body.addView(box);
+    }else{
+     if(single){RadioButton row=new RadioButton(c);row.setText(Tr.t(c,items[i]));row.setTextColor(TEXT);row.setChecked(i==selected);Fonts.apply(c,row);row.setOnClickListener(v->{if(itemClick!=null)itemClick.onClick(dialog,index);});body.addView(row);}
+     else{Button row=secondary(c,items[i].toString(),()->{if(itemClick!=null)itemClick.onClick(dialog,index);dialog.dismiss();});body.addView(row);}
+    }
+   }
+   scroller.addView(body);panel.addView(scroller,new LinearLayout.LayoutParams(-1,-2));
+   LinearLayout actions=new LinearLayout(c);actions.setOrientation(LinearLayout.VERTICAL);
+   action(dialog,actions,android.content.DialogInterface.BUTTON_POSITIVE,positive,positiveClick);
+   action(dialog,actions,android.content.DialogInterface.BUTTON_NEGATIVE,negative,negativeClick);
+   action(dialog,actions,android.content.DialogInterface.BUTTON_NEUTRAL,neutral,neutralClick);
+   panel.addView(actions);Tr.tree(c,panel);dialog.setContentView(panel);
+   android.view.Window window=dialog.getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.setLayout(-1,-2);}
+   return dialog;
+  }
+  SahlDialog show(){SahlDialog dialog=create();dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().setLayout(-1,-2);return dialog;}
+ }
+ static void applySystemBarAppearance(android.app.Activity activity){
+  android.view.Window window=activity.getWindow();
+  window.setStatusBarColor(TOP);window.setNavigationBarColor(BOTTOM);
+  if(android.os.Build.VERSION.SDK_INT>=30){android.view.WindowInsetsController controller=window.getInsetsController();if(controller!=null)controller.setSystemBarsAppearance(0,android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);}
+  else window.getDecorView().setSystemUiVisibility(window.getDecorView().getSystemUiVisibility()&~(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR));
+ }
 }

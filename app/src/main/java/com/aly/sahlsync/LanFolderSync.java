@@ -133,7 +133,7 @@ final class LanFolderSync {
  }
 
  enum Mode {
-  SEND_ONLY("Phone → PC"), RECEIVE_ONLY("PC → Phone"), TWO_WAY("Two-way (newest wins)");
+  SEND_ONLY("Phone to PC"), RECEIVE_ONLY("PC to phone"), TWO_WAY("Two-way (newest wins)");
   final String label;
   Mode(String label){this.label=label;}
 

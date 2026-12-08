@@ -26,7 +26,7 @@ public final class PhoneDataActivity extends Activity {
  private Button backup,stop,nextApp;
  private ProgressBar bar;
  private Uri pendingRestore;
- private boolean restoreMessages,restoreCalls;
+ private boolean restoreMessages,restoreCalls,restoreDialogOpen,smsDialogOpen;
  private final Deque<PhoneData.App> missing=new ArrayDeque<>();
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private androidx.lifecycle.LiveData<List<WorkInfo>> watched;
@@ -35,8 +35,13 @@ public final class PhoneDataActivity extends Activity {
  static boolean granted(Context c,String permission){return c.checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;}
 
  @Override protected void onCreate(Bundle state){
-  super.onCreate(state);
+  super.onCreate(state);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
   prefs=PhoneDataWorker.prefs(this);
+  if(state!=null){
+   pendingRestore=state.getParcelable("pendingRestore");restoreMessages=state.getBoolean("restoreMessages");restoreCalls=state.getBoolean("restoreCalls");restoreDialogOpen=state.getBoolean("restoreDialogOpen");smsDialogOpen=state.getBoolean("smsDialogOpen");
+   ArrayList<String> packages=state.getStringArrayList("missingPackages");
+   if(packages!=null)for(String name:packages)missing.add(new PhoneData.App("",name,"","",false));
+  }
   if(Intent.ACTION_SENDTO.equals(getIntent().getAction())||Intent.ACTION_SEND.equals(getIntent().getAction())){
    showSwitchBack();
    return;
@@ -45,7 +50,8 @@ public final class PhoneDataActivity extends Activity {
   int pad=SahlTheme.dp(this,20);content.setPadding(pad,pad,pad,pad);
   ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(SahlTheme.TOP);scroll.addView(content);
   setContentView(scroll);
-  SahlTheme.applySafeInsets(scroll,false);
+  SahlTheme.applySafeInsets(scroll,true);
+  SahlTheme.applySystemBarAppearance(this);
 
   content.addView(SahlTheme.label(this,"Messages & apps",26,SahlTheme.TEXT));
   content.addView(SahlTheme.label(this,"Back up your SMS, MMS, call log and app list. Choose a folder that Sahl Sync already syncs, so backups reach OneDrive or your PC automatically.",14,SahlTheme.MUTED));
@@ -83,6 +89,7 @@ public final class PhoneDataActivity extends Activity {
   restore.addView(SahlTheme.secondary(this,"Restore messages & calls",()->pick(RESTORE_FILE,"application/zip")));
   restore.addView(SahlTheme.secondary(this,"Reinstall apps from a list",()->pick(APPS_FILE,"application/json")));
   nextApp=SahlTheme.button(this,"",this::openNextApp);nextApp.setVisibility(View.GONE);restore.addView(nextApp);
+  if(!missing.isEmpty()){nextApp.setText(Tr.t(this,"Next app")+" ("+missing.size()+")");nextApp.setVisibility(View.VISIBLE);}
 
   (watched=WorkManager.getInstance(getApplicationContext()).getWorkInfosForUniqueWorkLiveData(PhoneDataWorker.NOW)).observeForever(watcher=infos->{
    boolean running=false;String label=null;
@@ -90,8 +97,14 @@ public final class PhoneDataActivity extends Activity {
    setRunning(running,label);
   });
   refresh();
+  if(restoreDialogOpen&&pendingRestore!=null)showRestoreOptions();
+  else if(smsDialogOpen&&pendingRestore!=null)beginRestore();
  }
 
+ @Override protected void onSaveInstanceState(Bundle out){
+  super.onSaveInstanceState(out);out.putParcelable("pendingRestore",pendingRestore);out.putBoolean("restoreMessages",restoreMessages);out.putBoolean("restoreCalls",restoreCalls);out.putBoolean("restoreDialogOpen",restoreDialogOpen);out.putBoolean("smsDialogOpen",smsDialogOpen);
+  ArrayList<String> packages=new ArrayList<>();for(PhoneData.App app:missing)packages.add(app.packageName);out.putStringArrayList("missingPackages",packages);
+ }
  @Override protected void onDestroy(){if(watched!=null&&watcher!=null)watched.removeObserver(watcher);worker.shutdownNow();super.onDestroy();}
  @Override protected void onResume(){super.onResume();if(prefs!=null&&folderLabel!=null)refresh();}
 
@@ -158,23 +171,30 @@ public final class PhoneDataActivity extends Activity {
 
  private void askWhatToRestore(Uri file){
   pendingRestore=file;
-  boolean[] choice={true,true};
-  Tr.builder(this).setTitle("Restore")
-   .setMultiChoiceItems(Tr.all(this,new String[]{"SMS & MMS","Call log"}),choice,(d,w,on)->choice[w]=on)
+  restoreMessages=true;restoreCalls=true;showRestoreOptions();
+ }
+
+ private void showRestoreOptions(){
+  restoreDialogOpen=true;
+  boolean[] choice={restoreMessages,restoreCalls};
+  SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle("Restore")
+   .setMultiChoiceItems(Tr.all(this,new String[]{"SMS & MMS","Call log"}),choice,(d,w,on)->{if(w==0)restoreMessages=on;else restoreCalls=on;})
    .setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->{
-    restoreMessages=choice[0];restoreCalls=choice[1];
+    restoreDialogOpen=false;
     if(restoreCalls&&!granted(this,Manifest.permission.WRITE_CALL_LOG)){
      requestPermissions(new String[]{Manifest.permission.WRITE_CALL_LOG,Manifest.permission.READ_CALL_LOG},CALL_PERMS);return;
     }
     beginRestore();
-   }).show();
+   }).create();
+  dialog.setOnDismissListener(d->restoreDialogOpen=false);dialog.show();
  }
 
  private boolean isDefaultSms(){return getPackageName().equals(Telephony.Sms.getDefaultSmsPackage(this));}
 
  private void beginRestore(){
   if(restoreMessages&&!isDefaultSms()){
-   Tr.builder(this).setTitle("One step from Android")
+   smsDialogOpen=true;
+   SahlTheme.SahlDialog smsDialog=Tr.builder(this).setTitle("One step from Android")
     .setMessage("Android lets only the default SMS app restore messages. Sahl Sync will become the SMS app for the restore; afterwards it takes you to switch back to your messages app. SMS that arrive meanwhile are kept.")
     .setNegativeButton("Cancel",null).setPositiveButton("Continue",(d,w)->{
      prefs.edit().putString("previousSms",Telephony.Sms.getDefaultSmsPackage(this)).apply();
@@ -184,10 +204,11 @@ public final class PhoneDataActivity extends Activity {
      }else{
       startActivityForResult(new Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME,getPackageName()),ROLE);
      }
-    }).show();
+    }).create();
+   smsDialog.setOnDismissListener(d->smsDialogOpen=false);smsDialog.show();
    return;
   }
-  runRestore();
+  smsDialogOpen=false;runRestore();
  }
 
  private void runRestore(){
