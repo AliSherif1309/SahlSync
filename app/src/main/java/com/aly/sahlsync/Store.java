@@ -57,13 +57,13 @@ final class Store {
   throw new java.io.IOException("Folder pair not found");
  }
  private static final class ReceiptsDb extends android.database.sqlite.SQLiteOpenHelper {
-  ReceiptsDb(Context c){super(c.getApplicationContext(),"sahl_sync.db",null,3);}
+  ReceiptsDb(Context c){super(c.getApplicationContext(),"sahl_sync.db",null,4);}
   @Override public void onConfigure(android.database.sqlite.SQLiteDatabase db){db.enableWriteAheadLogging();}
   @Override public void onCreate(android.database.sqlite.SQLiteDatabase db){
    db.execSQL("CREATE TABLE IF NOT EXISTS receipts("
     +"pair TEXT NOT NULL,path TEXT NOT NULL,name TEXT NOT NULL,"
     +"remote_id TEXT NOT NULL,tag TEXT NOT NULL,hash TEXT NOT NULL,"
-    +"size INTEGER NOT NULL,phone_modified INTEGER NOT NULL,PRIMARY KEY(pair,path))");
+    +"size INTEGER NOT NULL,phone_modified INTEGER NOT NULL,remote_fingerprint TEXT NOT NULL DEFAULT '',PRIMARY KEY(pair,path))");
    db.execSQL("CREATE INDEX IF NOT EXISTS idx_receipts_pair ON receipts(pair)");
    createPairsAndHistory(db);
    createLanFiles(db);
@@ -71,6 +71,7 @@ final class Store {
   @Override public void onUpgrade(android.database.sqlite.SQLiteDatabase db,int oldVersion,int newVersion){
    if(oldVersion<2)createPairsAndHistory(db);
    if(oldVersion<3)createLanFiles(db);
+   if(oldVersion<4)db.execSQL("ALTER TABLE receipts ADD COLUMN remote_fingerprint TEXT NOT NULL DEFAULT ''");
   }
   private static void createPairsAndHistory(android.database.sqlite.SQLiteDatabase db){
    db.execSQL("CREATE TABLE IF NOT EXISTS pairs("
@@ -161,11 +162,12 @@ final class Store {
    .put("id",cursor.getString(3))
    .put("tag",cursor.getString(4))
    .put("hash",cursor.getString(5))
-   .put("size",cursor.getLong(7));
+   .put("size",cursor.getLong(7))
+   .put("remoteFingerprint",cursor.getString(8));
  }
  static synchronized JSONObject receipt(Context c,String pair,String path)throws Exception{
   try(android.database.Cursor cursor=db(c).rawQuery(
-   "SELECT pair,path,name,remote_id,tag,hash,phone_modified,size FROM receipts WHERE pair=? AND path=?",
+   "SELECT pair,path,name,remote_id,tag,hash,phone_modified,size,remote_fingerprint FROM receipts WHERE pair=? AND path=?",
    new String[]{pair,path})){
    return cursor.moveToFirst()?rowToJson(cursor):null;
   }
@@ -176,6 +178,7 @@ final class Store {
   row.put("pair",pair);row.put("path",path);row.put("name",name);
   row.put("remote_id",receipt.id);row.put("tag",receipt.tag==null?"":receipt.tag);
   row.put("hash",receipt.hash);row.put("size",receipt.size);row.put("phone_modified",phoneModified);
+  row.put("remote_fingerprint",receipt.fingerprint);
   if(db(c).insertWithOnConflict("receipts",null,row,android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)<0)
    throw new java.io.IOException("Could not save backup receipt");
  }
@@ -211,7 +214,7 @@ final class Store {
  static synchronized Map<String,JSONObject> under(Context c,String pair,String prefix)throws Exception{
   Map<String,JSONObject> found=new HashMap<>();
   try(android.database.Cursor cursor=db(c).rawQuery(
-   "SELECT pair,path,name,remote_id,tag,hash,phone_modified,size FROM receipts WHERE pair=? AND path>=? AND substr(path,1,?)=?",
+   "SELECT pair,path,name,remote_id,tag,hash,phone_modified,size,remote_fingerprint FROM receipts WHERE pair=? AND path>=? AND substr(path,1,?)=?",
    new String[]{pair,prefix,String.valueOf(prefix.length()),prefix})){
    while(cursor.moveToNext()){
     JSONObject value=rowToJson(cursor);
@@ -223,7 +226,7 @@ final class Store {
  static synchronized JSONArray files(Context c,String pair)throws Exception{
   JSONArray files=new JSONArray();
   try(android.database.Cursor cursor=db(c).rawQuery(
-   "SELECT pair,path,name,remote_id,tag,hash,phone_modified,size FROM receipts WHERE pair=? ORDER BY path",
+   "SELECT pair,path,name,remote_id,tag,hash,phone_modified,size,remote_fingerprint FROM receipts WHERE pair=? ORDER BY path",
    new String[]{pair})){
    while(cursor.moveToNext())files.put(rowToJson(cursor));
   }
