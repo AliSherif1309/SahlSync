@@ -21,6 +21,14 @@ enum SyncDirection {
 
  enum Action { UPLOAD, DOWNLOAD, UNCHANGED, SKIP, CONFLICT }
 
+ Action choose(boolean phone,boolean cloud,boolean same,long phoneModified,long cloudModified,
+               boolean known,boolean localChanged,boolean remoteChanged){
+  if(phone&&cloud&&same)return Action.UNCHANGED;
+  if(this==NEWEST&&phone&&cloud&&known&&localChanged!=remoteChanged)
+   return localChanged?Action.UPLOAD:Action.DOWNLOAD;
+  return choose(phone,cloud,same,phoneModified,cloudModified);
+ }
+
  Action choose(boolean phone,boolean cloud,boolean same,long phoneModified,long cloudModified){
   if(!phone)return this==UPLOAD?Action.SKIP:Action.DOWNLOAD;
   if(!cloud)return this==DOWNLOAD?Action.SKIP:Action.UPLOAD;
