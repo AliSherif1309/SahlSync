@@ -443,6 +443,7 @@ public final class LanActivity extends Activity {
  }
 
  private void showVersions(){
+  activeDialog="versions";
   LanPairs.Pair target=selected;
   executor.execute(()->{
    try{
@@ -467,10 +468,11 @@ public final class LanActivity extends Activity {
         .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,"older-"+name),EXPORT_VERSION);
       });
      }
-     dialog.setNegativeButton("Close",null).show();
+     SahlTheme.SahlDialog versionsDialog=dialog.setNegativeButton("Close",null).create();
+     versionsDialog.setOnDismissListener(d->activeDialog=null);versionsDialog.show();
     });
    }catch(Exception error){
-    runOnUiThread(()->{if(!isDestroyed())progress.setText("Could not open Version history.");});
+    runOnUiThread(()->{if(!isDestroyed()){activeDialog=null;progress.setText("Could not open Version history.");}});
    }
   });
  }
