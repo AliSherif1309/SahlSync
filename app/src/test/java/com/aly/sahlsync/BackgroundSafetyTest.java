@@ -50,7 +50,11 @@ public class BackgroundSafetyTest {
    Files.write(new File(record,"info.json").toPath(),new JSONObject().put("path",i==0?"other":"same")
     .put("side","phone").put("savedAt",i).put("hash","hash").toString().getBytes(StandardCharsets.UTF_8));
   }
+  File damaged=new File(folder,UUID.randomUUID().toString());assertTrue(damaged.mkdir());
+  Files.write(new File(damaged,"content").toPath(),new byte[]{1});
+  Files.write(new File(damaged,"info.json").toPath(),"invalid".getBytes(StandardCharsets.UTF_8));
   LanVersions versions=new LanVersions(folder);versions.prune();
+  assertTrue(new File(damaged,"content").isFile());
   assertEquals(11,versions.list().size());
   assertEquals(13,versions.list().get(0).savedAt);
   assertTrue(versions.list().stream().anyMatch(v->v.path.equals("other")));

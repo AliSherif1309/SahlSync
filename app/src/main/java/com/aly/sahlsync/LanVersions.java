@@ -64,8 +64,12 @@ final class LanVersions {
   if(records==null)return versions;
   for(File entry:records){
    if(entry.getName().startsWith(".")||!new File(entry,"content").isFile())continue;
-   JSONObject info=new JSONObject(new String(Files.readAllBytes(new File(entry,"info.json").toPath()),StandardCharsets.UTF_8));
-   versions.add(new Version(entry.getName(),info.getString("path"),info.getString("side"),info.getLong("savedAt"),info.getString("hash")));
+   File metadata=new File(entry,"info.json");
+   if(!metadata.isFile()||metadata.length()>65536)continue;
+   try{
+    JSONObject info=new JSONObject(new String(Files.readAllBytes(metadata.toPath()),StandardCharsets.UTF_8));
+    versions.add(new Version(entry.getName(),info.getString("path"),info.getString("side"),info.getLong("savedAt"),info.getString("hash")));
+   }catch(IOException|org.json.JSONException damaged){/* Keep unrecognized history untouched; do not block sync. */}
   }
   versions.sort(Comparator.comparingLong((Version version)->version.savedAt).reversed());
   return versions;
