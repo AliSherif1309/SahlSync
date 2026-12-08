@@ -342,8 +342,12 @@ public final class LanActivity extends Activity {
    int required=Intent.FLAG_GRANT_READ_URI_PERMISSION;
    if(LanFolderSync.Mode.from(target.mode)!=LanFolderSync.Mode.SEND_ONLY)required|=Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
    if((data.getFlags()&required)!=required)throw new SecurityException();
-   int granted=data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-   getContentResolver().takePersistableUriPermission(uri,granted);
+   if((data.getFlags()&Intent.FLAG_GRANT_WRITE_URI_PERMISSION)!=0){
+    getContentResolver().takePersistableUriPermission(uri,
+     Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+   }else{
+    getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+   }
    setControls(false);
    executor.execute(()->remapFolder(pairId,uri));
   }catch(Exception error){progress.setText("Choose a writable folder on your phone.");}
