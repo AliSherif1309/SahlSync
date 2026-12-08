@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.UUID;
 
 public final class LanActivity extends Activity {
+ @Override protected void attachBaseContext(android.content.Context base){super.attachBaseContext(LocaleHelper.localizedContext(base));}
  private static final int CHOOSE_FOLDER=70, EXPORT_VERSION=71;
  private static final ExecutorService executor=Executors.newSingleThreadExecutor();
  private static boolean running;
@@ -62,7 +63,7 @@ public final class LanActivity extends Activity {
  private int[] dialogTime;
 
  @Override protected void onCreate(Bundle saved){
-  super.onCreate(saved);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
+  super.onCreate(saved);LocaleHelper.applyDirection(this);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
   if(saved!=null){
    pendingVersion=saved.getString("pendingVersion");
    pendingExportPair=saved.getString("pendingExportPair");
@@ -80,30 +81,30 @@ public final class LanActivity extends Activity {
   SahlTheme.applySafeInsets(scroll,true);
   SahlTheme.applySystemBarAppearance(this);
   if(saved!=null){int position=saved.getInt("scrollPosition");scroll.post(()->scroll.scrollTo(0,position));}
-  content.addView(SahlTheme.label(this,"Sync with my PC",26,SahlTheme.TEXT));
+  content.addView(SahlTheme.label(this,getString(R.string.ui_963f7af47872),26,SahlTheme.TEXT));
   selectPair=SahlTheme.secondary(this,"",this::choosePair);
   content.addView(selectPair);
-  addPair=SahlTheme.secondary(this,"Add folder pair",this::addPair);
+  addPair=SahlTheme.secondary(this,getString(R.string.ui_27d8b0d8d1b6),this::addPair);
   content.addView(addPair);
   connection=SahlTheme.label(this,"",15,SahlTheme.MUTED);
   content.addView(connection);
-  content.addView(SahlTheme.button(this,"Scan QR from PC",this::scanCode));
-  pair=SahlTheme.secondary(this,"Enter pairing code",()->enterCode(""));
+  content.addView(SahlTheme.button(this,getString(R.string.ui_98b95b432cfa),this::scanCode));
+  pair=SahlTheme.secondary(this,getString(R.string.ui_79f71a6f79c0),()->enterCode(""));
   content.addView(pair);
   folder=SahlTheme.label(this,"",15,SahlTheme.MUTED);
   content.addView(folder);
-  pick=SahlTheme.secondary(this,"Choose phone folder",this::pickFolder);
+  pick=SahlTheme.secondary(this,getString(R.string.ui_8ac31eb4fdb4),this::pickFolder);
   content.addView(pick);
   mode=SahlTheme.secondary(this,"",this::chooseMode);
   content.addView(mode);
-  options=SahlTheme.secondary(this,"Auto sync & options",this::chooseOptions);
+  options=SahlTheme.secondary(this,getString(R.string.ui_9b74d27adb50),this::chooseOptions);
   content.addView(options);
-  sync=SahlTheme.button(this,"Sync now",()->startSync(false));
+  sync=SahlTheme.button(this,getString(R.string.ui_2b7d938e6787),()->startSync(false));
   content.addView(sync);
-  syncAll=SahlTheme.secondary(this,"Sync all folders",()->startSync(true));
+  syncAll=SahlTheme.secondary(this,getString(R.string.ui_09162f826f9f),()->startSync(true));
   content.addView(syncAll);
-  history=SahlTheme.secondary(this,"Version history",this::showVersions);
-  removeButton=SahlTheme.secondary(this,"Remove this folder",this::removeSelected);
+  history=SahlTheme.secondary(this,getString(R.string.ui_91f86581f16b),this::showVersions);
+  removeButton=SahlTheme.secondary(this,getString(R.string.ui_3bde7ed54b83),this::removeSelected);
   removeButton.setTextColor(android.graphics.Color.parseColor("#E8857A"));
   content.addView(history);
   content.addView(removeButton);
@@ -121,12 +122,12 @@ public final class LanActivity extends Activity {
   bytes=SahlTheme.label(this,"",13,SahlTheme.MUTED);bytes.setVisibility(android.view.View.GONE);content.addView(bytes);
   progress=SahlTheme.label(this,"",16,SahlTheme.TEXT);
   content.addView(progress);
-  stop=SahlTheme.secondary(this,"Stop",()->{
+  stop=SahlTheme.secondary(this,getString(R.string.ui_9e253470c876),()->{
    androidx.work.WorkManager.getInstance(getApplicationContext()).cancelUniqueWork(LanWorker.MANUAL);
    androidx.work.WorkManager.getInstance(getApplicationContext()).cancelAllWorkByTag(LanWorker.MANUAL);
    androidx.work.WorkManager.getInstance(getApplicationContext()).cancelAllWorkByTag(LanWorker.AUTO_TAG);
    try{for(LanPairs.Pair p:pairs.list())LanWorker.schedule(getApplicationContext(),p);}catch(Exception ignored){}   // keep future auto syncs
-   progress.setText(Tr.t(this,"Stopping after the current step…"));});
+   progress.setText(Tr.t(this,getString(R.string.ui_fc324642d6d7)));});
   (watched=androidx.work.WorkManager.getInstance(getApplicationContext()).getWorkInfosByTagLiveData(LanWorker.MANUAL)).observeForever(watcher=infos->{
    boolean active=false;String label=null;
    for(androidx.work.WorkInfo info:infos){
@@ -158,12 +159,12 @@ public final class LanActivity extends Activity {
    if(!running)progress.setText(selected.result);
    else{ticker.removeCallbacks(tick);ticker.post(tick);}
    lastRun.setText(selected.lastCompleted==0?"":"Last completed sync: "+
-    java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(selected.lastCompleted)));
+    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this)).format(new java.util.Date(selected.lastCompleted)));
    mode.setText("Direction: "+selectedMode().label);
    int icon=selectedMode()==LanFolderSync.Mode.SEND_ONLY?R.drawable.ic_direction_forward:selectedMode()==LanFolderSync.Mode.RECEIVE_ONLY?R.drawable.ic_direction_backward:R.drawable.ic_direction_both;
    mode.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,icon,0);
    options.setText(Tr.t(this,"Auto sync: ")+Tr.t(this,autoLabel(selected.autoMinutes))
-    +(selected.autoMinutes>=1440&&selected.autoTime>=0?String.format(java.util.Locale.US," %02d:%02d",selected.autoTime/60,selected.autoTime%60):"")+" · "+Tr.t(this,selected.deletions?"Deletions sync":"Deletions off"));
+    +(selected.autoMinutes>=1440&&selected.autoTime>=0?String.format(Tr.locale(this)," %02d:%02d",selected.autoTime/60,selected.autoTime%60):"")+" · "+Tr.t(this,selected.deletions?"Deletions sync":"Deletions off"));
    syncAll.setVisibility(all.size()>1?android.view.View.VISIBLE:android.view.View.GONE);
    setControls(!(running||LanRunner.busy));
    LanWorker.schedule(getApplicationContext(),selected);
@@ -172,7 +173,7 @@ public final class LanActivity extends Activity {
    sync.setEnabled(!running&&selected.ready());
    syncAll.setEnabled(!running&&all.stream().anyMatch(LanPairs.Pair::ready));
   }catch(Exception error){
-   progress.setText("Could not load Wi-Fi folder pairs.");
+   progress.setText(getString(R.string.ui_30ff1dd64a34));
    setControls(false);
   }
  }
@@ -192,7 +193,7 @@ public final class LanActivity extends Activity {
   LanPairs.Pair target=selected;
   LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);
   int pad=SahlTheme.dp(this,20);form.setPadding(pad,pad,pad,0);
-  form.addView(SahlTheme.label(this,"Auto sync (on Wi-Fi, in the background)",15,SahlTheme.TEXT));
+  form.addView(SahlTheme.label(this,getString(R.string.ui_3470574d3e31),15,SahlTheme.TEXT));
   Spinner auto=new Spinner(this);dialogAuto=auto;
   String[] labels=new String[AUTO.length];for(int i=0;i<AUTO.length;i++)labels[i]=autoLabel(AUTO[i]);
   ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,Tr.all(this,labels));auto.setAdapter(adapter);
@@ -200,7 +201,7 @@ public final class LanActivity extends Activity {
   form.addView(auto);
   int[] time={dialogState!=null&&"options".equals(activeDialog)?dialogState.getInt("time",21*60):target.autoTime>=0?target.autoTime:21*60};dialogTime=time;
   Button pickTime=SahlTheme.secondary(this,"",()->{});
-  Runnable label=()->pickTime.setText(Tr.t(this,"Time: ")+String.format(java.util.Locale.US,"%02d:%02d",time[0]/60,time[0]%60));
+  Runnable label=()->pickTime.setText(Tr.t(this,"Time: ")+String.format(Tr.locale(this),"%02d:%02d",time[0]/60,time[0]%60));
   label.run();
   pickTime.setOnClickListener(v->new android.app.TimePickerDialog(this,(view,h,m)->{time[0]=h*60+m;label.run();},time[0]/60,time[0]%60,
    android.text.format.DateFormat.is24HourFormat(this)).show());
@@ -209,20 +210,20 @@ public final class LanActivity extends Activity {
    @Override public void onItemSelected(AdapterView<?> p,android.view.View v,int position,long id){pickTime.setVisibility(AUTO[position]>=1440?android.view.View.VISIBLE:android.view.View.GONE);}
    @Override public void onNothingSelected(AdapterView<?> p){}
   });
-  CheckBox charging=new CheckBox(this);charging.setText("Auto sync only while charging");charging.setChecked(target.autoCharging);form.addView(charging);
-  CheckBox deletions=new CheckBox(this);deletions.setText("Sync deletions (two-way mode). Deleted files stay in Version history.");
+  CheckBox charging=new CheckBox(this);charging.setText(getString(R.string.ui_52bbd9740b7e));charging.setChecked(target.autoCharging);form.addView(charging);
+  CheckBox deletions=new CheckBox(this);deletions.setText(getString(R.string.ui_9134cea66efc));
   deletions.setChecked(target.deletions);form.addView(deletions);
-  EditText name=new EditText(this);name.setHint("Folder pair name");name.setText(target.name);name.setSingleLine(true);form.addView(name);
+  EditText name=new EditText(this);name.setHint(getString(R.string.ui_0040bd6a06aa));name.setText(target.name);name.setSingleLine(true);form.addView(name);
   dialogInput=name;dialogCharging=charging;dialogDeletions=deletions;
   if(dialogState!=null&&"options".equals(activeDialog)){auto.setSelection(dialogState.getInt("auto"));charging.setChecked(dialogState.getBoolean("charging"));deletions.setChecked(dialogState.getBoolean("deletions"));name.setText(dialogState.getString("input",target.name));}
   activeDialog="options";dialogState=null;
-  SahlTheme.SahlDialog optionsDialog=Tr.builder(this).setTitle("Options").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
+  SahlTheme.SahlDialog optionsDialog=Tr.builder(this).setTitle(getString(R.string.ui_6bf5da9c080b)).setView(form).setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.ui_efc007a393f6),(d,w)->{
    target.autoMinutes=AUTO[auto.getSelectedItemPosition()];
    target.autoTime=target.autoMinutes>=1440?time[0]:-1;
    target.autoCharging=charging.isChecked();
    target.deletions=deletions.isChecked();
    String title=name.getText().toString().trim();if(!title.isEmpty())target.name=title;
-   try{pairs.update(target);LanWorker.schedule(getApplicationContext(),target);}catch(Exception e){progress.setText("Could not save options.");}
+   try{pairs.update(target);LanWorker.schedule(getApplicationContext(),target);}catch(Exception e){progress.setText(getString(R.string.ui_fbbd58dcd7d8));}
    refresh();
   }).create();
   optionsDialog.setOnDismissListener(d->activeDialog=null);optionsDialog.show();
@@ -233,9 +234,9 @@ public final class LanActivity extends Activity {
   LanPairs.Pair target=selected;
   if(target==null)return;
   activeDialog="remove";
-  SahlTheme.SahlDialog removeDialog=Tr.builder(this).setTitle("Remove this folder?")
-   .setMessage("Sahl Sync stops syncing it with your PC. Your files on the phone and the PC are not deleted.")
-   .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{
+  SahlTheme.SahlDialog removeDialog=Tr.builder(this).setTitle(getString(R.string.ui_595b943788a1))
+   .setMessage(getString(R.string.ui_205756bdd206))
+   .setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.ui_e963907dac5c),(d,w)->{
     try{
      target.autoMinutes=0;LanWorker.schedule(getApplicationContext(),target);
      pairs.remove(target.id);
@@ -252,10 +253,10 @@ public final class LanActivity extends Activity {
    String[] names=new String[all.size()];
    for(int i=0;i<names.length;i++)names[i]=all.get(i).name;
    activeDialog="pairs";
-   SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle("Folder pairs").setItems(names,(selectedDialog,index)->{
+   SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle(getString(R.string.ui_8d94bbf31527)).setItems(names,(selectedDialog,index)->{
     pairs.select(all.get(index).id);
     refresh();
-   }).setNegativeButton("Close",null).create();
+   }).setNegativeButton(getString(R.string.ui_bbfa773e5a63),null).create();
    dialog.setOnDismissListener(d->activeDialog=null);dialog.show();
   }catch(Exception error){activeDialog=null;progress.setText("Could not open folder pairs.");}
  }
@@ -263,18 +264,18 @@ public final class LanActivity extends Activity {
  private void addPair(){
   EditText name=new EditText(this);
   name.setSingleLine(true);
-  name.setHint("Folder pair name");dialogInput=name;
+  name.setHint(getString(R.string.ui_0040bd6a06aa));dialogInput=name;
   if(dialogState!=null)name.setText(dialogState.getString("input",""));
   activeDialog="add";dialogState=null;
-  SahlTheme.SahlDialog addDialog=Tr.builder(this).setTitle("Add folder pair").setView(name)
-   .setPositiveButton("Add",(dialog,which)->{
+  SahlTheme.SahlDialog addDialog=Tr.builder(this).setTitle(getString(R.string.ui_27d8b0d8d1b6)).setView(name)
+   .setPositiveButton(getString(R.string.ui_61cc55aa0453),(dialog,which)->{
     try{
      String label=name.getText().toString().trim();
      if(label.isEmpty())label="Folder pair "+(pairs.list().size()+1);
      pairs.select(pairs.add(label).id);
      refresh();
     }catch(Exception error){progress.setText("Could not add the folder pair.");}
-   }).setNegativeButton("Cancel",null).create();
+   }).setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).create();
   addDialog.setOnDismissListener(d->activeDialog=null);addDialog.show();
  }
 
@@ -299,10 +300,10 @@ public final class LanActivity extends Activity {
   LanPairs.Pair target=selected;
   EditText input=new EditText(this);
   input.setSingleLine(true);
-  input.setHint("Pairing code from your PC");
+  input.setHint(getString(R.string.ui_b8238ad9cb98));
   input.setText(value);dialogInput=input;activeDialog="code";dialogState=null;
-  SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle("Pair with your PC").setView(input)
-   .setPositiveButton("Save",null).setNegativeButton("Cancel",null).create();
+  SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle(getString(R.string.ui_34eb730506c8)).setView(input)
+   .setPositiveButton(getString(R.string.ui_efc007a393f6),null).setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).create();
   dialog.setOnDismissListener(d->activeDialog=null);
   dialog.setOnShowListener(ignored->dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(view->{
    String code=input.getText().toString().trim();
@@ -424,7 +425,7 @@ public final class LanActivity extends Activity {
   String[] labels=new String[modes.length];
   for(int i=0;i<modes.length;i++)labels[i]=modes[i].label;
   activeDialog="mode";
-  SahlTheme.SahlDialog modeDialog=Tr.builder(this).setTitle("Sync mode")
+  SahlTheme.SahlDialog modeDialog=Tr.builder(this).setTitle(getString(R.string.ui_0868d1c513f8))
    .setSingleChoiceItems(labels,selectedMode().ordinal(),(dialog,index)->{
     try{
      target.mode=modes[index].name();
@@ -432,7 +433,7 @@ public final class LanActivity extends Activity {
      dialog.dismiss();
      refresh();
     }catch(Exception error){progress.setText("Could not save the sync mode.");}
-   }).setNegativeButton("Cancel",null).create();
+   }).setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).create();
   modeDialog.setOnDismissListener(d->activeDialog=null);modeDialog.show();
  }
 
@@ -450,11 +451,11 @@ public final class LanActivity extends Activity {
     List<LanVersions.Version> versions=versions(target).list();
     runOnUiThread(()->{
      if(isDestroyed())return;
-     SahlTheme.DialogBuilder dialog=Tr.builder(this).setTitle("Version history");
-     if(versions.isEmpty())dialog.setMessage("No older versions saved for this folder.");
+     SahlTheme.DialogBuilder dialog=Tr.builder(this).setTitle(getString(R.string.ui_91f86581f16b));
+     if(versions.isEmpty())dialog.setMessage(getString(R.string.ui_57e21e2eeb05));
      else{
       String[] labels=new String[versions.size()];
-      java.text.DateFormat date=java.text.DateFormat.getDateTimeInstance();
+      java.text.DateFormat date=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this));
       for(int i=0;i<labels.length;i++){
        LanVersions.Version version=versions.get(i);
        labels[i]=version.path+"\n"+version.side+" · "+date.format(new java.util.Date(version.savedAt));
@@ -468,7 +469,7 @@ public final class LanActivity extends Activity {
         .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,"older-"+name),EXPORT_VERSION);
       });
      }
-     SahlTheme.SahlDialog versionsDialog=dialog.setNegativeButton("Close",null).create();
+     SahlTheme.SahlDialog versionsDialog=dialog.setNegativeButton(getString(R.string.ui_bbfa773e5a63),null).create();
      versionsDialog.setOnDismissListener(d->activeDialog=null);versionsDialog.show();
     });
    }catch(Exception error){
@@ -499,18 +500,18 @@ public final class LanActivity extends Activity {
 
  private void startSync(boolean all){
   if(running)return;
-  if(LanRunner.busy){progress.setText(Tr.t(this,"An automatic sync is already running. Its progress is shown below."));return;}
+  if(LanRunner.busy){progress.setText(Tr.t(this,getString(R.string.ui_0c893fa7021f)));return;}
   List<LanPairs.Pair> queue=new ArrayList<>();
   try{
    if(all){
     for(LanPairs.Pair item:pairs.list())if(item.ready())queue.add(item);
    }else if(selected.ready())queue.add(selected);
-  }catch(Exception error){progress.setText("Could not load Wi-Fi folder pairs.");return;}
+  }catch(Exception error){progress.setText(getString(R.string.ui_30ff1dd64a34));return;}
   if(queue.isEmpty())return;
   List<String> ids=new ArrayList<>();for(LanPairs.Pair item:queue)ids.add(item.id);
   LanWorker.runNow(getApplicationContext(),ids);
   running=true;
-  progress.setText(Tr.t(this,"Starting…"));
+  progress.setText(Tr.t(this,getString(R.string.ui_e5f58095ac29)));
   refresh();
  }
 }

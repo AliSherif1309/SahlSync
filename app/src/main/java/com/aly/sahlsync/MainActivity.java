@@ -15,6 +15,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class MainActivity extends Activity {
+ @Override protected void attachBaseContext(android.content.Context base){super.attachBaseContext(LocaleHelper.localizedContext(base));}
  private final ExecutorService io=Executors.newSingleThreadExecutor();
  private IMultipleAccountPublicClientApplication auth;
  private List<IAccount> accounts=Collections.emptyList();
@@ -35,7 +36,7 @@ public final class MainActivity extends Activity {
  private String pendingSnapshotName;
  @Override public void onCreate(Bundle saved){
   SahlCore.catchCrashes(this);
-  super.onCreate(saved);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);if(saved!=null){pendingLocal=saved.getString("local");pendingWriteTree=saved.getString("writePair");activeTab=saved.getInt("activeTab",0);folderQuery=saved.getString("folderQuery","");openFolder=saved.getString("openFolder");editingPair=saved.getString("editingPair");}
+  super.onCreate(saved);LocaleHelper.applyDirection(this);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);if(saved!=null){pendingLocal=saved.getString("local");pendingWriteTree=saved.getString("writePair");activeTab=saved.getInt("activeTab",0);folderQuery=saved.getString("folderQuery","");openFolder=saved.getString("openFolder");editingPair=saved.getString("editingPair");}
   if(saved!=null){String cached=saved.getString("snapshot");if(cached!=null){java.io.File file=new java.io.File(cached);try{if(file.getCanonicalFile().getParentFile().equals(getCacheDir().getCanonicalFile()))pendingSnapshot=file;}catch(java.io.IOException ignored){}}pendingSnapshotName=saved.getString("snapshotName");}
   Store.prefs(this).registerOnSharedPreferenceChangeListener(historyListener);
   googleAccounts=GoogleAuth.accounts(this);
@@ -70,10 +71,10 @@ public final class MainActivity extends Activity {
  private void offerBackgroundSetup(){
   if(backgroundAllowed())return;
   Store.prefs(this).edit().putBoolean("backgroundSetupOffered",true).apply();
-  Tr.builder(this).setTitle("Allow background backups?")
+  Tr.builder(this).setTitle(getString(R.string.ui_2577a8379120))
    .setMessage("Some phones block OneDrive connections when Sahl Sync is in the background. Allow background backups to help your schedules run. This setting applies to Sahl Sync only.")
-   .setNegativeButton("Not now",null)
-   .setPositiveButton("Continue",(dialog,button)->openBackgroundPermission()).show();
+   .setNegativeButton(getString(R.string.ui_e45714907316),null)
+   .setPositiveButton(getString(R.string.ui_2e02623966f9),(dialog,button)->openBackgroundPermission()).show();
  }
 
  private void openBackgroundPermission(){
@@ -97,17 +98,17 @@ public final class MainActivity extends Activity {
   form.setPadding(pad,pad,pad,pad);
   form.addView(SahlTheme.label(this,"Allow notifications for backup results and an optional pinned status. Folder access is requested when you choose a backup folder.",15,SahlTheme.TEXT));
   CheckBox results=new CheckBox(this);
-  results.setText("Notify when a backup finishes");
+  results.setText(getString(R.string.ui_1e6ec9dcf764));
   results.setChecked(Store.prefs(this).getBoolean("backupResults",true));
   form.addView(results);
   CheckBox pinned=new CheckBox(this);
-  pinned.setText("Pin a shortcut to Sahl Sync");
+  pinned.setText(getString(R.string.ui_fedd4b8cf84a));
   pinned.setChecked(Store.prefs(this).getBoolean("pinnedStatus",false));
   form.addView(pinned);
   if(backgroundAllowed()){
    form.addView(SahlTheme.label(this,"Battery optimization exemption is enabled.",14,SahlTheme.MUTED));
   }else{
-   form.addView(SahlTheme.button(this,"Allow background backups",()->{
+   form.addView(SahlTheme.button(this,getString(R.string.ui_c9c6300e3f3f),()->{
     saveNotificationOptions(results.isChecked(),pinned.isChecked());
     openBackgroundPermission();
    }));
@@ -115,13 +116,13 @@ public final class MainActivity extends Activity {
   form.addView(SahlTheme.label(this,"If backups are still delayed, check your phone's background app settings.",14,SahlTheme.MUTED));
   ScrollView scroll=new ScrollView(this);
   scroll.addView(form);
-  Tr.builder(this).setTitle("Background & notifications").setView(scroll)
-   .setNegativeButton("Close",null)
+  Tr.builder(this).setTitle(getString(R.string.ui_0b0f574bf707)).setView(scroll)
+   .setNegativeButton(getString(R.string.ui_bbfa773e5a63),null)
    .setNeutralButton("App settings",(dialog,button)->{
     saveNotificationOptions(results.isChecked(),pinned.isChecked());
     startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",getPackageName(),null)));
    })
-   .setPositiveButton("Save",(dialog,button)->{
+   .setPositiveButton(getString(R.string.ui_efc007a393f6),(dialog,button)->{
     saveNotificationOptions(results.isChecked(),pinned.isChecked());
     if((results.isChecked()||pinned.isChecked())&&!BackupNotifications.permitted(this)){
      if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -153,7 +154,7 @@ public final class MainActivity extends Activity {
    ReleaseUpdates.Release newest=found;boolean error=failed;
    runOnUiThread(()->{
     if(isFinishing()||isDestroyed())return;
-    if(manual){button.setEnabled(true);button.setText("Check for updates");}
+    if(manual){button.setEnabled(true);button.setText(getString(R.string.ui_736b9062b336));}
     if(error){if(manual)message("Could not check GitHub for updates. Check your connection and try again.");return;}
     if(newest==null||newest.code<=BuildConfig.VERSION_CODE){if(manual)message("You have the latest version (v"+BuildConfig.VERSION_NAME+")");return;}
     offerUpdate(newest);
@@ -164,7 +165,7 @@ public final class MainActivity extends Activity {
  private void offerUpdate(ReleaseUpdates.Release newest){
   Tr.builder(this).setTitle("New version available: v"+newest.version)
    .setMessage(newest.notes.isEmpty()?"A new version of Sahl Sync is ready.":newest.notes)
-   .setNegativeButton("Later",null)
+   .setNegativeButton(getString(R.string.ui_56e2f5d3634e),null)
    .setPositiveButton("Update now",(dialog,which)->{
     try{
      startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(newest.apkUrl)));
@@ -202,8 +203,8 @@ public final class MainActivity extends Activity {
   if(status==null)return;
   int ms=accounts.size(),gd=googleAccounts.size();
   if(ms==0&&gd==0){
-   if(!Auth.configured()&&!GoogleAuth.configured())status.setText("Cloud sign-in setup is pending for this build.");
-   else status.setText("No cloud accounts connected");
+   if(!Auth.configured()&&!GoogleAuth.configured())status.setText(getString(R.string.ui_3241af6a1331));
+   else status.setText(getString(R.string.ui_325d5d5f5cf8));
    return;
   }
   List<String> parts=new ArrayList<>();
@@ -231,7 +232,7 @@ public final class MainActivity extends Activity {
 
  private void selectCloudAccount(String title,boolean autoSelect,java.util.function.Consumer<CloudAccount> action){
   List<CloudAccount> choices=allCloudAccounts();
-  if(choices.isEmpty()){message("Connect OneDrive or Google Drive first.");return;}
+  if(choices.isEmpty()){message(getString(R.string.ui_633f5700a37b));return;}
   if(autoSelect&&choices.size()==1){action.accept(choices.get(0));return;}
   String[] labels=new String[choices.size()];
   for(int i=0;i<labels.length;i++){
@@ -239,7 +240,7 @@ public final class MainActivity extends Activity {
    labels[i]="["+c.provider.displayName+"] "+c.label;
   }
   Tr.builder(this).setTitle(title).setItems(labels,(dialog,index)->action.accept(choices.get(index)))
-   .setNegativeButton("Cancel",null).show();
+   .setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).show();
  }
  private LinearLayout card(LinearLayout parent,String title){
   LinearLayout card=SahlTheme.card(this);
@@ -272,8 +273,8 @@ public final class MainActivity extends Activity {
   header.setOrientation(LinearLayout.VERTICAL);
   int hp=SahlTheme.dp(this,18);
   header.setPadding(hp,SahlTheme.dp(this,12),hp,SahlTheme.dp(this,6));
-  header.addView(SahlTheme.label(this,"Sahl Sync",26,SahlTheme.TEXT));
-  header.addView(SahlTheme.label(this,"Keep your phone, cloud drives and PC in sync.",14,SahlTheme.MUTED));
+  header.addView(SahlTheme.label(this,getString(R.string.ui_6a0502b7fb9d),26,SahlTheme.TEXT));
+  header.addView(SahlTheme.label(this,getString(R.string.ui_6459f2e570c1),14,SahlTheme.MUTED));
   root.addView(header);
 
   FrameLayout pager=new FrameLayout(this);
@@ -286,14 +287,14 @@ public final class MainActivity extends Activity {
   pager.addView(tabPages[0]);
 
   LinearLayout pairsCard=card(syncsCol,"Folder backups");
-  pairsCard.addView(SahlTheme.label(this,"Tap a folder to sync it or change its settings. Replaced and deleted files are kept in Version history.",14,SahlTheme.MUTED));
-  pairsCard.addView(SahlTheme.button(this,"Add folder backup",()->{
-   if(allCloudAccounts().isEmpty()){message("Connect OneDrive or Google Drive first.");selectTab(1);return;}
+  pairsCard.addView(SahlTheme.label(this,getString(R.string.ui_1d9782080da6),14,SahlTheme.MUTED));
+  pairsCard.addView(SahlTheme.button(this,getString(R.string.ui_2f947e5ef4ca),()->{
+   if(allCloudAccounts().isEmpty()){message(getString(R.string.ui_633f5700a37b));selectTab(1);return;}
    pickPhoneFolder(42,null);
   }));
   EditText search=new EditText(this);
   search.setSingleLine(true);
-  search.setHint(Tr.t(this,"Search folder backups"));
+  search.setHint(Tr.t(this,getString(R.string.ui_857084b99c2d)));
   search.setText(folderQuery);
   search.setTextColor(SahlTheme.TEXT);
   search.setHintTextColor(SahlTheme.MUTED);
@@ -309,7 +310,7 @@ public final class MainActivity extends Activity {
    }
    public void afterTextChanged(android.text.Editable text){}
   });
-  syncsCol.addView(SahlTheme.secondary(this,"Sync with my PC (Wi-Fi)",()->startActivity(new Intent(this,LanActivity.class))));
+  syncsCol.addView(SahlTheme.secondary(this,getString(R.string.ui_5a32c28ea24e),()->startActivity(new Intent(this,LanActivity.class))));
   refreshPairs(search);
 
   // Tab 1: Accounts & Devices
@@ -321,13 +322,13 @@ public final class MainActivity extends Activity {
   status=SahlTheme.label(this,"",15,SahlTheme.MUTED);connect.addView(status);
   accountsList=new LinearLayout(this);accountsList.setOrientation(LinearLayout.VERTICAL);
   connect.addView(accountsList);
-  connectButton=SahlTheme.button(this,"Connect OneDrive",this::connect);connect.addView(connectButton);
-  connectGoogleButton=SahlTheme.button(this,"Connect Google Drive",this::connectGoogle);connect.addView(connectGoogleButton);
-  disconnectButton=SahlTheme.secondary(this,"Disconnect an account",this::disconnect);connect.addView(disconnectButton);
+  connectButton=SahlTheme.button(this,getString(R.string.ui_9ec6ac9243ef),this::connect);connect.addView(connectButton);
+  connectGoogleButton=SahlTheme.button(this,getString(R.string.ui_4a12c0a38a37),this::connectGoogle);connect.addView(connectGoogleButton);
+  disconnectButton=SahlTheme.secondary(this,getString(R.string.ui_a0859ff9e113),this::disconnect);connect.addView(disconnectButton);
 
   LinearLayout lanCard=card(accountsCol,"Paired PCs (Wi-Fi)");
   lanSummary=SahlTheme.label(this,"",14,SahlTheme.MUTED);lanCard.addView(lanSummary);
-  lanCard.addView(SahlTheme.secondary(this,"Open PC Wi-Fi sync",()->startActivity(new Intent(this,LanActivity.class))));
+  lanCard.addView(SahlTheme.secondary(this,getString(R.string.ui_f1944d416c84),()->startActivity(new Intent(this,LanActivity.class))));
   refreshAccountsTab();
 
   // Tab 2: History & Backups
@@ -336,16 +337,16 @@ public final class MainActivity extends Activity {
   pager.addView(tabPages[2]);
 
   LinearLayout phoneDataCard=card(historyCol,"Messages & apps");
-  phoneDataCard.addView(SahlTheme.label(this,"Back up or restore SMS, call logs, and installed app lists.",14,SahlTheme.MUTED));
-  phoneDataCard.addView(SahlTheme.secondary(this,"Open messages & apps backup",()->startActivity(new Intent(this,PhoneDataActivity.class))));
+  phoneDataCard.addView(SahlTheme.label(this,getString(R.string.ui_ab19ff45c168),14,SahlTheme.MUTED));
+  phoneDataCard.addView(SahlTheme.secondary(this,getString(R.string.ui_ff8c768c4866),()->startActivity(new Intent(this,PhoneDataActivity.class))));
 
   LinearLayout log=card(historyCol,"History");
   history=SahlTheme.label(this,"",14,SahlTheme.MUTED);refreshHistory();
-  log.addView(SahlTheme.secondary(this,"Refresh history",this::refreshHistory));
-  log.addView(SahlTheme.secondary(this,"View full history",()->{
+  log.addView(SahlTheme.secondary(this,getString(R.string.ui_ebbc55f9ce12),this::refreshHistory));
+  log.addView(SahlTheme.secondary(this,getString(R.string.ui_77df1f43e95e),()->{
    ScrollView list=new ScrollView(this);
    list.addView(SahlTheme.label(this,historyText(50),15,SahlTheme.TEXT));
-   Tr.builder(this).setTitle("Backup history").setView(list).setPositiveButton("Close",null).show();
+   Tr.builder(this).setTitle(getString(R.string.ui_a98a1c63047d)).setView(list).setPositiveButton(getString(R.string.ui_bbfa773e5a63),null).show();
   }));
   log.addView(history);
 
@@ -356,11 +357,11 @@ public final class MainActivity extends Activity {
 
   LinearLayout prefsCard=card(settingsCol,"Settings");
   settingsStatus=SahlTheme.label(this,"",14,SahlTheme.MUTED);prefsCard.addView(settingsStatus);
-  prefsCard.addView(SahlTheme.secondary(this,"Background & notifications",this::showBackgroundSetup));
+  prefsCard.addView(SahlTheme.secondary(this,getString(R.string.ui_0b0f574bf707),this::showBackgroundSetup));
   prefsCard.addView(SahlTheme.secondary(this,"Language / اللغة",this::chooseLanguage));
   LinearLayout updateCard=card(settingsCol,"Version & updates");
   updateCard.addView(SahlTheme.label(this,"Installed version: v"+BuildConfig.VERSION_NAME,14,SahlTheme.MUTED));
-  Button updates=SahlTheme.secondary(this,"Check for updates",()->{});
+  Button updates=SahlTheme.secondary(this,getString(R.string.ui_736b9062b336),()->{});
   updates.setOnClickListener(view->checkForUpdates(updates));
   updateCard.addView(updates);
   refreshSettingsStatus();
@@ -410,7 +411,7 @@ public final class MainActivity extends Activity {
    JSONArray all=Store.pairs(this);
    if(searchView!=null)searchView.setVisibility(all.length()>1?View.VISIBLE:View.GONE);
    if(all.length()==0){
-    pairsList.addView(SahlTheme.label(this,"No folders yet. Choose a folder on your phone, then a destination in OneDrive.",15,SahlTheme.MUTED));
+    pairsList.addView(SahlTheme.label(this,getString(R.string.ui_a0f1b4470333),15,SahlTheme.MUTED));
     return;
    }
    for(int i=0;i<all.length();i++){
@@ -449,11 +450,11 @@ public final class MainActivity extends Activity {
 
     LinearLayout quickRow=new LinearLayout(this);
     quickRow.setOrientation(LinearLayout.HORIZONTAL);
-    Button syncNow=SahlTheme.compactButton(this,"Sync now",()->BackupWorker.enqueue(this,pair,false));
+    Button syncNow=SahlTheme.compactButton(this,getString(R.string.ui_2b7d938e6787),()->BackupWorker.enqueue(this,pair,false));
     LinearLayout.LayoutParams syncLp=new LinearLayout.LayoutParams(0,-2,1f);
     syncLp.rightMargin=SahlTheme.dp(this,6);
     syncNow.setLayoutParams(syncLp);
-    Button stopBtn=SahlTheme.compactSecondary(this,"Stop",()->cancelBackup(pair));
+    Button stopBtn=SahlTheme.compactSecondary(this,getString(R.string.ui_9e253470c876),()->cancelBackup(pair));
     LinearLayout.LayoutParams stopLp=new LinearLayout.LayoutParams(0,-2,1f);
     stopBtn.setLayoutParams(stopLp);
     quickRow.addView(syncNow);quickRow.addView(stopBtn);
@@ -462,7 +463,7 @@ public final class MainActivity extends Activity {
     LinearLayout actions=new LinearLayout(this);
     actions.setOrientation(LinearLayout.VERTICAL);
     actions.setVisibility(id.equals(openFolder)?View.VISIBLE:View.GONE);
-    Button toggle=SahlTheme.compactSecondary(this,"Settings & history",()->{});
+    Button toggle=SahlTheme.compactSecondary(this,getString(R.string.ui_e895c5dcfa6e),()->{});
     toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,id.equals(openFolder)?R.drawable.ic_expand_less:R.drawable.ic_expand_more,0);
     toggle.setOnClickListener(view->{
      boolean expanded=actions.getVisibility()!=View.VISIBLE;
@@ -476,13 +477,13 @@ public final class MainActivity extends Activity {
     watchWork("manual-"+pair.optString("id"),manual,progressBar,false,false);
     String generation=pair.optString("scheduleGeneration");
     watchWork(generation.isEmpty()?"scheduled-"+id:generation,scheduled,null,true,!generation.isEmpty());
-    actions.addView(SahlTheme.compactSecondary(this,"Settings",()->editPair(pair)));
-    actions.addView(SahlTheme.compactSecondary(this,"Activity",()->showFolderHistory(pair)));
-    actions.addView(SahlTheme.compactSecondary(this,"Version history",()->showVersionFiles(pair)));
-    Button remove=SahlTheme.compactSecondary(this,"Remove this folder",()->removePair(pair));
+    actions.addView(SahlTheme.compactSecondary(this,getString(R.string.ui_c7f73bb54d92),()->editPair(pair)));
+    actions.addView(SahlTheme.compactSecondary(this,getString(R.string.ui_81c0d915fa6d),()->showFolderHistory(pair)));
+    actions.addView(SahlTheme.compactSecondary(this,getString(R.string.ui_91f86581f16b),()->showVersionFiles(pair)));
+    Button remove=SahlTheme.compactSecondary(this,getString(R.string.ui_3bde7ed54b83),()->removePair(pair));
     remove.setTextColor(android.graphics.Color.parseColor("#E8857A"));actions.addView(remove);
    }
-   emptySearchLabel=SahlTheme.label(this,"No matching folder backups.",15,SahlTheme.MUTED);
+   emptySearchLabel=SahlTheme.label(this,getString(R.string.ui_ef9a5b324053),15,SahlTheme.MUTED);
    pairsList.addView(emptySearchLabel);
    filterPairs();
   }catch(Exception e){message("Could not load folder backups.");}
@@ -524,7 +525,7 @@ public final class MainActivity extends Activity {
     List<LanPairs.Pair> pcs=new LanPairs(getSharedPreferences("lan-sync",MODE_PRIVATE)).list();
     int ready=0;
     for(LanPairs.Pair p:pcs)if(p.ready())ready++;
-    lanSummary.setText(ready==0?Tr.t(this,"No paired PCs yet. Scan a QR code from SahlSyncPC to sync over Wi-Fi."):ready+" paired PC folder"+(ready==1?"":"s"));
+    lanSummary.setText(ready==0?Tr.t(this,getString(R.string.ui_dc65dc505f6c)):ready+" paired PC folder"+(ready==1?"":"s"));
    }catch(Exception ignored){lanSummary.setText("");}
   }
  }
@@ -534,7 +535,7 @@ public final class MainActivity extends Activity {
   String lang=Tr.language(this);
   String langLabel="ar".equals(lang)?"العربية":"en".equals(lang)?"English":"Auto";
   String bg=backgroundAllowed()?"Allowed":"Restricted";
-  settingsStatus.setText(Tr.t(this,"Language")+": "+langLabel+"  ·  "+Tr.t(this,"Allow background backups")+": "+bg);
+  settingsStatus.setText(Tr.t(this,getString(R.string.ui_89b86ab0e66f))+": "+langLabel+"  ·  "+Tr.t(this,getString(R.string.ui_c9c6300e3f3f))+": "+bg);
  }
 
  private void watchWork(String name,TextView label,ProgressBar bar,boolean periodic,boolean timed){
@@ -566,7 +567,7 @@ public final class MainActivity extends Activity {
       int pct=(int)(accepted*100/total);
       if(bar!=null){bar.setVisibility(View.VISIBLE);bar.setIndeterminate(false);bar.setProgress(pct);}
       String verb=progress.getBoolean("resumed",false)?"Resumed upload":"Uploading";
-      transfer=String.format(Locale.getDefault(),"\n%s: %.1f / %.1f MiB (%d%%)",
+      transfer=String.format(Tr.locale(this),"\n%s: %.1f / %.1f MiB (%d%%)",
        verb,accepted/1048576.0,total/1048576.0,pct);
      }else if(bar!=null){
       bar.setVisibility(View.VISIBLE);bar.setIndeterminate(true);
@@ -578,7 +579,7 @@ public final class MainActivity extends Activity {
       +" downloaded, "+progress.getInt("unchanged",0)+" unchanged, "+progress.getInt("conflicts",0)+" conflicts");
      break;
     case ENQUEUED: label.setText(prefix+(timed?(selected.getNextScheduleTimeMillis()>System.currentTimeMillis()
-      ?"Next: "+java.text.DateFormat.getDateTimeInstance().format(new Date(selected.getNextScheduleTimeMillis()))
+      ?"Next: "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this)).format(new Date(selected.getNextScheduleTimeMillis()))
       :"Due / waiting for Android and selected conditions"):periodic?"Scheduled / waiting for Android and selected conditions":"Queued / waiting for network, battery or another backup")+(selected.getRunAttemptCount()>0?" - retry pending":""));break;
     case SUCCEEDED: label.setText(prefix+selected.getOutputData().getString("summary"));break;
     case FAILED: label.setText(prefix+Objects.toString(selected.getOutputData().getString("summary"),
@@ -590,7 +591,7 @@ public final class MainActivity extends Activity {
   live.observeForever(observer);unwatch.add(()->live.removeObserver(observer));
  }
  private void cancelBackup(JSONObject pair){
-  Tr.builder(this).setTitle("Cancel backup?").setMessage("Stop queued and running backups for this folder and turn off its schedule. Completed files and history are kept. A request already accepted by OneDrive may finish.").setNegativeButton("Keep running",null).setPositiveButton("Cancel backup",(d,w)->{
+  Tr.builder(this).setTitle(getString(R.string.ui_11cf2a717add)).setMessage("Stop queued and running backups for this folder and turn off its schedule. Completed files and history are kept. A request already accepted by OneDrive may finish.").setNegativeButton(getString(R.string.ui_fecf6907102b),null).setPositiveButton(getString(R.string.ui_56526a3aee01),(d,w)->{
    try{JSONObject saved=Store.pair(this,pair.getString("id"));synchronized(BackupSchedule.class){
     saved.put("daily",false).put("scheduleMode",0).put("scheduleGeneration","");
     Store.update(this,saved);BackupSchedule.cancel(this,pair.optString("id"));}
@@ -603,14 +604,14 @@ public final class MainActivity extends Activity {
   try{
    JSONObject pair=Store.pair(this,original.getString("id"));
    LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);int pad=SahlTheme.dp(this,20);form.setPadding(pad,pad,pad,pad);
-   form.addView(SahlTheme.label(this,"Settings apply to future runs. A running backup keeps its current settings.",14,SahlTheme.MUTED));
-   EditText name=new EditText(this);name.setSingleLine(true);name.setHint("Backup name");name.setText(pair.getString("name"));form.addView(name);
-   EditText exclude=new EditText(this);exclude.setHint("Exclusions, one pattern per line");exclude.setText(pair.optString("exclude"));form.addView(exclude);
-   CheckBox wifi=new CheckBox(this);wifi.setText("Unmetered network only");wifi.setChecked(pair.optBoolean("unmetered",true));form.addView(wifi);
-   CheckBox charging=new CheckBox(this);charging.setText("Only while charging");charging.setChecked(pair.optBoolean("charging"));form.addView(charging);
-   form.addView(SahlTheme.label(this,"Folders",16,SahlTheme.TEXT));
+   form.addView(SahlTheme.label(this,getString(R.string.ui_7b425c0952c0),14,SahlTheme.MUTED));
+   EditText name=new EditText(this);name.setSingleLine(true);name.setHint(getString(R.string.ui_e1af20e3bf1d));name.setText(pair.getString("name"));form.addView(name);
+   EditText exclude=new EditText(this);exclude.setHint(getString(R.string.ui_5927b3b0f9cc));exclude.setText(pair.optString("exclude"));form.addView(exclude);
+   CheckBox wifi=new CheckBox(this);wifi.setText(getString(R.string.ui_7c8d374ba569));wifi.setChecked(pair.optBoolean("unmetered",true));form.addView(wifi);
+   CheckBox charging=new CheckBox(this);charging.setText(getString(R.string.ui_66af28c6d10d));charging.setChecked(pair.optBoolean("charging"));form.addView(charging);
+   form.addView(SahlTheme.label(this,getString(R.string.ui_19adc47be34b),16,SahlTheme.TEXT));
    final SahlTheme.SahlDialog[] holder=new SahlTheme.SahlDialog[1];
-   form.addView(SahlTheme.secondary(this,"Change phone folder",()->{
+   form.addView(SahlTheme.secondary(this,getString(R.string.ui_6db9f50dce43),()->{
     editingPair=original.optString("id");if(holder[0]!=null)holder[0].dismiss();
     pickPhoneFolder(45,Uri.parse(pair.optString("local")));
    }));
@@ -620,19 +621,19 @@ public final class MainActivity extends Activity {
     selectCloudAccount("Choose a cloud account",true,owner->chooseCloudRemote(owner,"root",owner.provider.displayName));
    }));
    Spinner direction=addDirection(form,pair.optString("direction","upload"));
-   CheckBox deletions=new CheckBox(this);deletions.setText("Sync deletions (two-way). Deleted files stay in Version history.");
+   CheckBox deletions=new CheckBox(this);deletions.setText(getString(R.string.ui_ceb8c2f8d93a));
    deletions.setChecked(pair.optBoolean("syncDeletions",true));form.addView(deletions);
-   form.addView(SahlTheme.label(this,"Older copies to keep per file",15,SahlTheme.TEXT));
+   form.addView(SahlTheme.label(this,getString(R.string.ui_41d62f419ec7),15,SahlTheme.TEXT));
    Spinner keep=new Spinner(this);
    int[] keepValues={3,10,30,100,0};
    keep.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,Tr.all(this,new String[]{"3","10","30","100","All (no cleanup)"})));
    for(int k=0;k<keepValues.length;k++)if(keepValues[k]==pair.optInt("keepVersions",10))keep.setSelection(k);
    form.addView(keep);
-   CheckBox notify=new CheckBox(this);notify.setText("Notify me when this folder finishes syncing");
+   CheckBox notify=new CheckBox(this);notify.setText(getString(R.string.ui_39ed2cea8714));
    notify.setChecked(pair.optBoolean("notify",true));form.addView(notify);
    ScheduleEditor schedule=new ScheduleEditor(this,form,pair);
    ScrollView scroll=new ScrollView(this);scroll.addView(form);
-   SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle("Edit backup settings").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+   SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle(getString(R.string.ui_75fae892c5f7)).setView(scroll).setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.ui_efc007a393f6),null).create();
    holder[0]=dialog;
    dialog.setOnShowListener(ignored->dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
     try{String title=name.getText().toString().trim();if(title.isEmpty()){name.setError("Enter a backup name");return;}
@@ -655,12 +656,12 @@ public final class MainActivity extends Activity {
   String entries=historyText("history-"+pair.optString("id"),50);
   list.addView(SahlTheme.label(this,entries,15,SahlTheme.TEXT));
   Tr.builder(this).setTitle(pair.optString("name")+" - Backup activity")
-   .setView(list).setPositiveButton("Close",null).show();
+   .setView(list).setPositiveButton(getString(R.string.ui_bbfa773e5a63),null).show();
  }
  private void refreshHistory(){history.setText(historyText(3));}
  private String historyText(int limit){return historyText("history",limit);}
  private String historyText(String key,int limit){
-  try{String pairId="history".equals(key)?null:key.substring("history-".length());JSONArray all=Store.historyList(this,pairId,limit);StringBuilder text=new StringBuilder();for(int i=0;i<all.length();i++){JSONObject row=all.getJSONObject(i);text.append(java.text.DateFormat.getDateTimeInstance().format(new Date(row.getLong("time")))).append('\n').append(row.getString("message")).append("\n\n");}return text.length()==0?"No backup runs yet.":text.toString();}
+  try{String pairId="history".equals(key)?null:key.substring("history-".length());JSONArray all=Store.historyList(this,pairId,limit);StringBuilder text=new StringBuilder();for(int i=0;i<all.length();i++){JSONObject row=all.getJSONObject(i);text.append(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this)).format(new Date(row.getLong("time")))).append('\n').append(row.getString("message")).append("\n\n");}return text.length()==0?"No backup runs yet.":text.toString();}
   catch(Exception e){return "History is unavailable.";}
  }
  private void updateAccountButtons(){
@@ -727,7 +728,7 @@ public final class MainActivity extends Activity {
   selectCloudAccount("Disconnect which account?",false,owner->Tr.builder(this)
    .setTitle("Disconnect "+owner.provider.displayName+" account?")
    .setMessage("Disconnect "+owner.label+"? Backups for this account will require reconnecting it. Your folder settings stay saved.")
-   .setNegativeButton("Cancel",null).setPositiveButton("Disconnect",(dialog,button)->io.execute(()->{
+   .setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.ui_ed28e0686e12),(dialog,button)->io.execute(()->{
     try{
      synchronized(BackupWorker.class){
       if(owner.provider==SyncProvider.GOOGLE_DRIVE){
@@ -796,7 +797,7 @@ public final class MainActivity extends Activity {
  }
 
  private Spinner addDirection(LinearLayout form,String saved){
-  form.addView(SahlTheme.label(this,"Sync mode",16,SahlTheme.TEXT));
+  form.addView(SahlTheme.label(this,getString(R.string.ui_0868d1c513f8),16,SahlTheme.TEXT));
   Spinner picker=new Spinner(this);
   picker.setContentDescription("Sync mode");
   ArrayAdapter<String> options=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,
@@ -823,7 +824,7 @@ public final class MainActivity extends Activity {
   if(selected!=0&&!FolderSync.writable(getContentResolver(),tree)){
    Tr.builder(this).setTitle("Allow writing to the phone folder?")
     .setMessage("Select the same phone folder to allow Sahl Sync to save files from the cloud.")
-    .setNegativeButton("Cancel",null).setPositiveButton("Select folder",(dialog,button)->{
+    .setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton("Select folder",(dialog,button)->{
      pendingWriteTree=tree.toString();
      pickPhoneFolder(44,tree);
     }).show();
@@ -839,7 +840,7 @@ public final class MainActivity extends Activity {
  }
 
  private void chooseGoogleRemote(CloudAccount owner,String id,String name){
-  status.setText("Loading Google Drive folders...");
+  status.setText(getString(R.string.ui_42367e75c2db));
   io.execute(()->{
    try{
     GoogleDriveDrive gd=new GoogleDriveDrive(this,owner.id,null,null);
@@ -862,21 +863,21 @@ public final class MainActivity extends Activity {
         chooseGoogleRemote(owner,folder.id,folder.name);
        }
       }catch(Exception e){message("Could not select folder.");}
-     }).setNegativeButton("Cancel",null).show();
+     }).setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).show();
     });
    }catch(Exception e){runOnUiThread(()->{loadAccount();message("Could not load Google Drive folders. Check connection and account permission.");});}
   });
  }
 
  private void chooseRemote(String id,String name,IAccount owner){
-  if(auth==null)return;status.setText("Loading OneDrive folders...");
+  if(auth==null)return;status.setText(getString(R.string.ui_4023d7b50912));
   io.execute(()->{
    try{
     Graph graph=Auth.graph(auth,owner.getId());
     JSONObject parent=graph.json("GET","/me/drive/"+(id.equals("root")?"root":"items/"+Uri.encode(id)),null);
     JSONArray folders=graph.folders(parent.getString("id"));
     List<String> options=new ArrayList<>();options.add("Use this folder");options.add("Back to OneDrive root");for(int i=0;i<folders.length();i++)options.add(folders.getJSONObject(i).getString("name"));
-    runOnUiThread(()->{loadAccount();Tr.builder(this).setTitle(name).setItems(options.toArray(new String[0]),(d,index)->{try{if(index==0&&editingPair!=null)changeRemote(SyncProvider.ONEDRIVE,parent.getString("id"),name,owner.getId(),accountLabel(owner));else if(index==0)configurePair(SyncProvider.ONEDRIVE,parent.getString("id"),name,owner.getId(),accountLabel(owner));else if(index==1)chooseRemote("root","OneDrive",owner);else{JSONObject folder=folders.getJSONObject(index-2);chooseRemote(folder.getString("id"),folder.getString("name"),owner);}}catch(Exception e){message("Could not select folder.");}}).setNegativeButton("Cancel",null).show();});
+    runOnUiThread(()->{loadAccount();Tr.builder(this).setTitle(name).setItems(options.toArray(new String[0]),(d,index)->{try{if(index==0&&editingPair!=null)changeRemote(SyncProvider.ONEDRIVE,parent.getString("id"),name,owner.getId(),accountLabel(owner));else if(index==0)configurePair(SyncProvider.ONEDRIVE,parent.getString("id"),name,owner.getId(),accountLabel(owner));else if(index==1)chooseRemote("root","OneDrive",owner);else{JSONObject folder=folders.getJSONObject(index-2);chooseRemote(folder.getString("id"),folder.getString("name"),owner);}}catch(Exception e){message("Could not select folder.");}}).setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).show();});
    }catch(Exception e){runOnUiThread(()->{loadAccount();message("Could not load OneDrive folders. Check connection and account permission.");});}
   });
  }
@@ -916,14 +917,14 @@ public final class MainActivity extends Activity {
  }
  private void configurePair(SyncProvider provider,String remote,String remoteName,String accountId,String accountLabel){
   LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);int pad=SahlTheme.dp(this,20);form.setPadding(pad,pad,pad,pad);
-  EditText name=new EditText(this);name.setHint("Backup name");name.setSingleLine(true);form.addView(name);
-  EditText exclude=new EditText(this);exclude.setHint("Exclusions, one pattern per line: *.tmp");form.addView(exclude);
-  CheckBox wifi=new CheckBox(this);wifi.setText("Unmetered network only");wifi.setChecked(true);form.addView(wifi);
-  CheckBox charging=new CheckBox(this);charging.setText("Only while charging");form.addView(charging);
+  EditText name=new EditText(this);name.setHint(getString(R.string.ui_e1af20e3bf1d));name.setSingleLine(true);form.addView(name);
+  EditText exclude=new EditText(this);exclude.setHint(getString(R.string.ui_462ff9c735e9));form.addView(exclude);
+  CheckBox wifi=new CheckBox(this);wifi.setText(getString(R.string.ui_7c8d374ba569));wifi.setChecked(true);form.addView(wifi);
+  CheckBox charging=new CheckBox(this);charging.setText(getString(R.string.ui_66af28c6d10d));form.addView(charging);
   Spinner direction=addDirection(form,"upload");
   ScheduleEditor schedule=new ScheduleEditor(this,form,new JSONObject());
   ScrollView scroll=new ScrollView(this);scroll.addView(form);
-  SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle("Create folder backup").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+  SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle(getString(R.string.ui_867f2da59748)).setView(scroll).setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.ui_efc007a393f6),null).create();
   dialog.setOnShowListener(ignored->dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
    try{String title=name.getText().toString().trim();if(title.isEmpty()){name.setError("Enter a backup name");return;}
     JSONObject pair=new JSONObject().put("id",UUID.randomUUID().toString()).put("name",title).put("provider",provider.id).put("local",pendingLocal).put("remote",remote).put("remoteName",remoteName).put("account",accountId).put("accountLabel",accountLabel).put("exclude",exclude.getText().toString()).put("unmetered",wifi.isChecked()).put("charging",charging.isChecked());
@@ -945,7 +946,7 @@ public final class MainActivity extends Activity {
    JSONArray files=Store.files(this,pair.getString("id"));
    if(files.length()==0){message("Run this backup first. Version history stores the previous contents when a backed-up file changes.");return;}
    String[] names=new String[files.length()];for(int i=0;i<names.length;i++)names[i]=files.getJSONObject(i).getString("path");
-   Tr.builder(this).setTitle("Version history - choose file").setItems(names,(d,index)->{try{showVersions(pair,files.getJSONObject(index));}catch(Exception e){message("Could not read file history.");}}).setNegativeButton("Close",null).show();
+   Tr.builder(this).setTitle(getString(R.string.ui_78ac549cfba1)).setItems(names,(d,index)->{try{showVersions(pair,files.getJSONObject(index));}catch(Exception e){message("Could not read file history.");}}).setNegativeButton(getString(R.string.ui_bbfa773e5a63),null).show();
   }catch(Exception e){message("Could not read file history.");}
  }
  private void showVersions(JSONObject pair,JSONObject file){
@@ -957,10 +958,10 @@ public final class MainActivity extends Activity {
      if(versions.isEmpty()){message("No older copies yet. On the next change, Sahl Sync archives the current file before updating it. Old hash-named alpha copies are unchanged.");return;}
      try{
       String[] labels=new String[versions.size()];
-      for(int i=0;i<labels.length;i++){CloudDrive.RemoteItem version=versions.get(i);String filename=version.name;long date=Long.parseLong(filename.substring(0,filename.indexOf('-')));labels[i]=java.text.DateFormat.getDateTimeInstance().format(new Date(date))+" - "+version.size+" bytes";}
+      for(int i=0;i<labels.length;i++){CloudDrive.RemoteItem version=versions.get(i);String filename=version.name;long date=Long.parseLong(filename.substring(0,filename.indexOf('-')));labels[i]=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this)).format(new Date(date))+" - "+version.size+" bytes";}
       Tr.builder(this).setTitle(file.getString("name")+" - older copies").setItems(labels,(d,index)->{
-       try{CloudDrive.RemoteItem version=versions.get(index);Tr.builder(this).setTitle("Save older version?").setMessage("Save this version as a separate file on your phone. Your current file and cloud backup stay unchanged.").setNegativeButton("Cancel",null).setPositiveButton("Save a copy",(dialog,which)->downloadSnapshot(pair,file,version)).show();}catch(Exception e){message("Could not select version.");}
-      }).setNegativeButton("Close",null).show();
+       try{CloudDrive.RemoteItem version=versions.get(index);Tr.builder(this).setTitle(getString(R.string.ui_a9ebb279fb8c)).setMessage("Save this version as a separate file on your phone. Your current file and cloud backup stay unchanged.").setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.ui_9056f96b3acd),(dialog,which)->downloadSnapshot(pair,file,version)).show();}catch(Exception e){message("Could not select version.");}
+      }).setNegativeButton(getString(R.string.ui_bbfa773e5a63),null).show();
      }catch(Exception e){message("Could not display versions.");}
     });
    }catch(Exception e){runOnUiThread(()->message("Could not load version history. Check your connection and account."));}
@@ -998,9 +999,9 @@ public final class MainActivity extends Activity {
   });
  }
  private void removePair(JSONObject pair){
-  Tr.builder(this).setTitle("Remove this folder?")
-   .setMessage("Sahl Sync stops syncing it. Your files on the phone and in OneDrive are not deleted.")
-   .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{
+  Tr.builder(this).setTitle(getString(R.string.ui_595b943788a1))
+   .setMessage(getString(R.string.ui_d925cc677136))
+   .setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.ui_e963907dac5c),(d,w)->{
     try{
      String id=pair.getString("id");
      synchronized(BackupSchedule.class){BackupSchedule.cancel(this,id);Store.remove(this,id);}
@@ -1013,9 +1014,9 @@ public final class MainActivity extends Activity {
   String[] modes={"auto","en","ar"};
   String[] labels={"Automatic (phone language)","English","العربية"};
   int current=java.util.Arrays.asList(modes).indexOf(Tr.language(this));
-  Tr.builder(this).setTitle("Language").setSingleChoiceItems(Tr.all(this,labels),Math.max(0,current),(d,which)->{
-   Tr.setLanguage(this,modes[which]);d.dismiss();draw();loadAccount();
-  }).setNegativeButton("Cancel",null).show();
+  Tr.builder(this).setTitle(getString(R.string.ui_89b86ab0e66f)).setSingleChoiceItems(Tr.all(this,labels),Math.max(0,current),(d,which)->{
+   Tr.setLanguage(this,modes[which]);d.dismiss();recreate();
+  }).setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).show();
  }
  private void message(String text){if(!isFinishing()&&!isDestroyed())Tr.builder(this).setMessage(text).setPositiveButton("OK",null).show();}
  @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("activeTab",activeTab);out.putString("local",pendingLocal);out.putString("writePair",pendingWriteTree);out.putString("folderQuery",folderQuery);out.putString("openFolder",openFolder);out.putString("editingPair",editingPair);if(pendingSnapshot!=null)out.putString("snapshot",pendingSnapshot.getAbsolutePath());out.putString("snapshotName",pendingSnapshotName);}
