@@ -3,6 +3,7 @@
     <permission android:name="com.sahl.permission.UNION" android:label="Sahl apps" android:protectionLevel="signature" />
     <uses-permission android:name="com.sahl.permission.UNION" />
  <uses-permission android:name="android.permission.INTERNET" />
+ <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -22,6 +23,12 @@
    <intent-filter><action android:name="com.sahl.sync.ACTION_FOLDER_CHANGED" /></intent-filter>
   </receiver>
   <receiver android:name=".UpdateCheckReceiver" android:exported="false" />
+  <receiver android:name=".BootRecoveryReceiver" android:exported="true">
+   <intent-filter>
+    <action android:name="android.intent.action.BOOT_COMPLETED" />
+    <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+   </intent-filter>
+  </receiver>
   <service android:name="androidx.work.impl.foreground.SystemForegroundService"
    android:foregroundServiceType="dataSync" tools:node="merge" />
   <activity android:name=".LanActivity" android:exported="false" />

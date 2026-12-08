@@ -7,10 +7,12 @@ import android.content.*;
 public final class UpdateCheckReceiver extends BroadcastReceiver {
  private static final int REQUEST=4501;
 
- static void schedule(Context context){
+ static void schedule(Context context){schedule(context,false);}
+
+ static void schedule(Context context,boolean force){
   Intent intent=new Intent(context,UpdateCheckReceiver.class);
-  if(PendingIntent.getBroadcast(context,REQUEST,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_NO_CREATE)!=null)return;
-  PendingIntent pending=PendingIntent.getBroadcast(context,REQUEST,intent,PendingIntent.FLAG_IMMUTABLE);
+  if(!force&&PendingIntent.getBroadcast(context,REQUEST,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_NO_CREATE)!=null)return;
+  PendingIntent pending=PendingIntent.getBroadcast(context,REQUEST,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
   context.getSystemService(AlarmManager.class).setInexactRepeating(AlarmManager.RTC,
    System.currentTimeMillis()+AlarmManager.INTERVAL_HOUR*3,AlarmManager.INTERVAL_DAY,pending);
  }
