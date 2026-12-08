@@ -41,6 +41,12 @@ public final class SahlCore {
 
   /** Plain crash-report screen. */
   public static final class CrashActivity extends Activity {
+    @Override protected void attachBaseContext(Context base) {
+      Context localized;
+      try { localized=LocaleHelper.localizedContext(base); }
+      catch (Exception ignored) { localized=base; }
+      super.attachBaseContext(localized);
+    }
     private String safeText(int id,String fallback) {
       try {
         android.content.res.Configuration config = new android.content.res.Configuration(getResources().getConfiguration());
@@ -51,6 +57,7 @@ public final class SahlCore {
     }
     @Override protected void onCreate(Bundle b) {
       super.onCreate(b);
+      try { LocaleHelper.applyDirection(this); } catch (Exception ignored) { /* Keep crash reporting available. */ }
       if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
       final String log = getIntent().getStringExtra("log") != null ? getIntent().getStringExtra("log") : safeText(R.string.crash_no_report,"No report");
       LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(40, 24, 40, 40);

@@ -1,6 +1,7 @@
 package com.aly.sahlsync;
 
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertEquals;
 
 import android.app.Activity;
 import android.content.Context;
@@ -30,9 +31,15 @@ public final class LaunchSmokeTest {
   if(type==SahlCore.CrashActivity.class)intent.putExtra("log","Test report");
   ActivityController<? extends Activity> first=Robolectric.buildActivity(type,intent).create().start().resume().visible();
   assertNotNull(first.get().getWindow().getDecorView());
+  assertEquals(language.equals("ar")?android.view.View.LAYOUT_DIRECTION_RTL:android.view.View.LAYOUT_DIRECTION_LTR,first.get().getWindow().getDecorView().getLayoutDirection());
+  assertEquals(language,first.get().getResources().getConfiguration().getLocales().get(0).getLanguage());
+  assertEquals(language.equals("ar")?android.view.View.LAYOUT_DIRECTION_RTL:android.view.View.LAYOUT_DIRECTION_LTR,first.get().getResources().getConfiguration().getLayoutDirection());
   Bundle state=new Bundle();first.saveInstanceState(state).pause().stop().destroy();
   ActivityController<? extends Activity> second=Robolectric.buildActivity(type,intent).create(state).start().restoreInstanceState(state).resume().visible();
   assertNotNull(second.get().getWindow().getDecorView());
+  assertEquals(language.equals("ar")?android.view.View.LAYOUT_DIRECTION_RTL:android.view.View.LAYOUT_DIRECTION_LTR,second.get().getWindow().getDecorView().getLayoutDirection());
+  assertEquals(language,second.get().getResources().getConfiguration().getLocales().get(0).getLanguage());
+  assertEquals(language.equals("ar")?android.view.View.LAYOUT_DIRECTION_RTL:android.view.View.LAYOUT_DIRECTION_LTR,second.get().getResources().getConfiguration().getLayoutDirection());
   second.pause().stop().destroy();
  }
  @Test public void launchesAndRecreatesInBothLanguages(){

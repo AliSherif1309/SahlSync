@@ -19,6 +19,7 @@ import java.util.concurrent.*;
 
 /** Messages, call log and app list backup and restore. Also opened if Android hands an SMS to Sahl Sync during a restore. */
 public final class PhoneDataActivity extends Activity {
+ @Override protected void attachBaseContext(android.content.Context base){super.attachBaseContext(LocaleHelper.localizedContext(base));}
  private static final int FOLDER=1,PERMS=2,RESTORE_FILE=3,ROLE=4,APPS_FILE=5,CALL_PERMS=6;
  private static final int[] KEEP={3,5,10,30,0},AUTO={0,1,7,30};
  private SharedPreferences prefs;
@@ -35,7 +36,7 @@ public final class PhoneDataActivity extends Activity {
  static boolean granted(Context c,String permission){return c.checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;}
 
  @Override protected void onCreate(Bundle state){
-  super.onCreate(state);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
+  super.onCreate(state);LocaleHelper.applyDirection(this);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
   prefs=PhoneDataWorker.prefs(this);
   if(state!=null){
    pendingRestore=state.getParcelable("pendingRestore");restoreMessages=state.getBoolean("restoreMessages");restoreCalls=state.getBoolean("restoreCalls");restoreDialogOpen=state.getBoolean("restoreDialogOpen");smsDialogOpen=state.getBoolean("smsDialogOpen");
@@ -53,43 +54,43 @@ public final class PhoneDataActivity extends Activity {
   SahlTheme.applySafeInsets(scroll,true);
   SahlTheme.applySystemBarAppearance(this);
 
-  content.addView(SahlTheme.label(this,"Messages & apps",26,SahlTheme.TEXT));
-  content.addView(SahlTheme.label(this,"Back up your SMS, MMS, call log and app list. Choose a folder that Sahl Sync already syncs, so backups reach OneDrive or your PC automatically.",14,SahlTheme.MUTED));
+  content.addView(SahlTheme.label(this,getString(R.string.ui_1bf4abc889bc),26,SahlTheme.TEXT));
+  content.addView(SahlTheme.label(this,getString(R.string.ui_35c11339c61f),14,SahlTheme.MUTED));
 
   LinearLayout where=SahlTheme.card(this);content.addView(where);
-  where.addView(SahlTheme.label(this,"Backup folder",16,SahlTheme.TEXT));
+  where.addView(SahlTheme.label(this,getString(R.string.ui_2a33df93a2f3),16,SahlTheme.TEXT));
   folderLabel=SahlTheme.label(this,"",14,SahlTheme.MUTED);where.addView(folderLabel);
-  where.addView(SahlTheme.secondary(this,"Choose backup folder",()->{
+  where.addView(SahlTheme.secondary(this,getString(R.string.ui_00012d7f8933),()->{
    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
     |Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),FOLDER);
   }));
 
   LinearLayout what=SahlTheme.card(this);content.addView(what);
-  what.addView(SahlTheme.label(this,"What to back up",16,SahlTheme.TEXT));
+  what.addView(SahlTheme.label(this,getString(R.string.ui_4f534885b55d),16,SahlTheme.TEXT));
   what.addView(check("SMS & MMS (with attachments)","sms",true));
   what.addView(check("Call log","calls",true));
   what.addView(check("App list (to reinstall later)","apps",true));
   what.addView(check("Also save APK files (bigger; for apps not from Play Store)","apks",false));
-  what.addView(SahlTheme.label(this,"Backups to keep",15,SahlTheme.TEXT));
+  what.addView(SahlTheme.label(this,getString(R.string.ui_5c866a681644),15,SahlTheme.TEXT));
   what.addView(spinner(new String[]{"3","5","10","30","All"},KEEP,"keep",10));
-  what.addView(SahlTheme.label(this,"Automatic backup",15,SahlTheme.TEXT));
+  what.addView(SahlTheme.label(this,getString(R.string.ui_63c9d2eb5520),15,SahlTheme.TEXT));
   what.addView(spinner(new String[]{"Off","Every day","Every week","Every month"},AUTO,"autoDays",0));
 
-  backup=SahlTheme.button(this,"Back up now",this::startBackup);content.addView(backup);
+  backup=SahlTheme.button(this,getString(R.string.ui_527bf1aa5d0c),this::startBackup);content.addView(backup);
   bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setIndeterminate(true);
   bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(SahlTheme.GOLD));bar.setVisibility(View.GONE);content.addView(bar);
   status=SahlTheme.label(this,"",14,SahlTheme.TEXT);content.addView(status);
-  stop=SahlTheme.secondary(this,"Stop",()->WorkManager.getInstance(this).cancelUniqueWork(PhoneDataWorker.NOW));
+  stop=SahlTheme.secondary(this,getString(R.string.ui_9e253470c876),()->WorkManager.getInstance(this).cancelUniqueWork(PhoneDataWorker.NOW));
   stop.setVisibility(View.GONE);content.addView(stop);
   last=SahlTheme.label(this,"",13,SahlTheme.MUTED);content.addView(last);
 
   LinearLayout restore=SahlTheme.card(this);content.addView(restore);
-  restore.addView(SahlTheme.label(this,"Restore",16,SahlTheme.TEXT));
-  restore.addView(SahlTheme.label(this,"Messages already on the phone are skipped, so restoring twice does not create duplicates.",13,SahlTheme.MUTED));
-  restore.addView(SahlTheme.secondary(this,"Restore messages & calls",()->pick(RESTORE_FILE,"application/zip")));
-  restore.addView(SahlTheme.secondary(this,"Reinstall apps from a list",()->pick(APPS_FILE,"application/json")));
+  restore.addView(SahlTheme.label(this,getString(R.string.ui_3cbe6d6b9a8d),16,SahlTheme.TEXT));
+  restore.addView(SahlTheme.label(this,getString(R.string.ui_575ff8c0364b),13,SahlTheme.MUTED));
+  restore.addView(SahlTheme.secondary(this,getString(R.string.ui_2bbb9ee7c336),()->pick(RESTORE_FILE,"application/zip")));
+  restore.addView(SahlTheme.secondary(this,getString(R.string.ui_e746ff6d9018),()->pick(APPS_FILE,"application/json")));
   nextApp=SahlTheme.button(this,"",this::openNextApp);nextApp.setVisibility(View.GONE);restore.addView(nextApp);
-  if(!missing.isEmpty()){nextApp.setText(Tr.t(this,"Next app")+" ("+missing.size()+")");nextApp.setVisibility(View.VISIBLE);}
+  if(!missing.isEmpty()){nextApp.setText(Tr.t(this,getString(R.string.ui_5cbeda22f5ec))+" ("+missing.size()+")");nextApp.setVisibility(View.VISIBLE);}
 
   (watched=WorkManager.getInstance(getApplicationContext()).getWorkInfosForUniqueWorkLiveData(PhoneDataWorker.NOW)).observeForever(watcher=infos->{
    boolean running=false;String label=null;
@@ -131,10 +132,10 @@ public final class PhoneDataActivity extends Activity {
  private void refresh(){
   String tree=prefs.getString("folder",null);
   DocumentFile folder=tree==null?null:DocumentFile.fromTreeUri(this,Uri.parse(tree));
-  folderLabel.setText(folder==null?Tr.t(this,"No folder chosen"):String.valueOf(folder.getName()));
+  folderLabel.setText(folder==null?Tr.t(this,getString(R.string.ui_d18681863b7d)):String.valueOf(folder.getName()));
   long time=prefs.getLong("lastTime",0);
   String result=prefs.getString("last","");
-  last.setText(result.isEmpty()?"":(time>0?Tr.t(this,"Last backup: ")+android.text.format.DateFormat.getDateFormat(this).format(new Date(time))
+  last.setText(result.isEmpty()?"":(time>0?Tr.t(this,getString(R.string.ui_b40857140aba))+android.text.format.DateFormat.getDateFormat(this).format(new Date(time))
    +" "+android.text.format.DateFormat.getTimeFormat(this).format(new Date(time))+"\n":"")+result);
   Tr.tree(this,getWindow().getDecorView());
  }
@@ -142,14 +143,14 @@ public final class PhoneDataActivity extends Activity {
  private void setRunning(boolean running,String label){
   backup.setEnabled(!running);backup.setAlpha(running?0.4f:1f);
   bar.setVisibility(running?View.VISIBLE:View.GONE);stop.setVisibility(running?View.VISIBLE:View.GONE);
-  status.setText(running?(label==null?Tr.t(this,"Starting…"):label):"");
+  status.setText(running?(label==null?Tr.t(this,getString(R.string.ui_e5f58095ac29)):label):"");
   if(!running)refresh();
  }
 
  // ------------------------------------------------ backup
 
  private void startBackup(){
-  if(prefs.getString("folder",null)==null){toast("Choose a backup folder first.");return;}
+  if(prefs.getString("folder",null)==null){toast(getString(R.string.ui_46428a1856c3));return;}
   List<String> needed=new ArrayList<>();
   if(prefs.getBoolean("sms",true)&&!granted(this,Manifest.permission.READ_SMS))needed.add(Manifest.permission.READ_SMS);
   if(prefs.getBoolean("calls",true)&&!granted(this,Manifest.permission.READ_CALL_LOG))needed.add(Manifest.permission.READ_CALL_LOG);
@@ -177,9 +178,9 @@ public final class PhoneDataActivity extends Activity {
  private void showRestoreOptions(){
   restoreDialogOpen=true;
   boolean[] choice={restoreMessages,restoreCalls};
-  SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle("Restore")
+  SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle(getString(R.string.ui_3cbe6d6b9a8d))
    .setMultiChoiceItems(Tr.all(this,new String[]{"SMS & MMS","Call log"}),choice,(d,w,on)->{if(w==0)restoreMessages=on;else restoreCalls=on;})
-   .setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->{
+   .setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.ui_3cbe6d6b9a8d),(d,w)->{
     restoreDialogOpen=false;
     if(restoreCalls&&!granted(this,Manifest.permission.WRITE_CALL_LOG)){
      requestPermissions(new String[]{Manifest.permission.WRITE_CALL_LOG,Manifest.permission.READ_CALL_LOG},CALL_PERMS);return;
@@ -194,9 +195,9 @@ public final class PhoneDataActivity extends Activity {
  private void beginRestore(){
   if(restoreMessages&&!isDefaultSms()){
    smsDialogOpen=true;
-   SahlTheme.SahlDialog smsDialog=Tr.builder(this).setTitle("One step from Android")
-    .setMessage("Android lets only the default SMS app restore messages. Sahl Sync will become the SMS app for the restore; afterwards it takes you to switch back to your messages app. SMS that arrive meanwhile are kept.")
-    .setNegativeButton("Cancel",null).setPositiveButton("Continue",(d,w)->{
+   SahlTheme.SahlDialog smsDialog=Tr.builder(this).setTitle(getString(R.string.ui_a088273663e6))
+    .setMessage(getString(R.string.ui_c52def567307))
+    .setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.ui_2e02623966f9),(d,w)->{
      prefs.edit().putString("previousSms",Telephony.Sms.getDefaultSmsPackage(this)).apply();
      if(Build.VERSION.SDK_INT>=29){
       RoleManager roles=getSystemService(RoleManager.class);
@@ -213,7 +214,7 @@ public final class PhoneDataActivity extends Activity {
 
  private void runRestore(){
   Uri file=pendingRestore;boolean messages=restoreMessages&&isDefaultSms(),calls=restoreCalls&&granted(this,Manifest.permission.WRITE_CALL_LOG);
-  setRunning(true,Tr.t(this,"Restoring…"));stop.setVisibility(View.GONE);
+  setRunning(true,Tr.t(this,getString(R.string.ui_90190b48d62f)));stop.setVisibility(View.GONE);
   worker.execute(()->{
    String result;
    try{result=new PhoneData(getApplicationContext(),label->runOnUiThread(()->status.setText(label))).importMessages(file,messages,calls);}
@@ -224,7 +225,7 @@ public final class PhoneDataActivity extends Activity {
     setRunning(false,null);
     prefs.edit().putString("last",done).apply();refresh();
     if(isDefaultSms())showSwitchBack();
-    else Tr.builder(this).setTitle("Restore").setMessage(done).setPositiveButton("Close",null).show();
+    else Tr.builder(this).setTitle(getString(R.string.ui_3cbe6d6b9a8d)).setMessage(done).setPositiveButton(getString(R.string.ui_bbfa773e5a63),null).show();
    });
   });
  }
@@ -234,9 +235,9 @@ public final class PhoneDataActivity extends Activity {
   String previous=prefs.getString("previousSms",null);
   String name=previous;
   try{name=String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(previous,0)));}catch(Exception ignored){}
-  Tr.builder(this).setTitle("Switch back to your messages app")
-   .setMessage(Tr.t(this,"Restore is done. Choose your messages app as the default SMS app again")+(name==null?".":": "+name+"."))
-   .setCancelable(false).setPositiveButton("Open settings",(d,w)->{
+  Tr.builder(this).setTitle(getString(R.string.ui_2b9acb29b7df))
+   .setMessage(Tr.t(this,getString(R.string.ui_69329e9163db))+(name==null?".":": "+name+"."))
+   .setCancelable(false).setPositiveButton(getString(R.string.ui_fd7108f8312a),(d,w)->{
     if(Build.VERSION.SDK_INT<29&&previous!=null){
      startActivity(new Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME,previous));
     }else{
@@ -260,12 +261,12 @@ public final class PhoneDataActivity extends Activity {
  }
 
  private void chooseApps(int total,List<PhoneData.App> notInstalled){
-  if(notInstalled.isEmpty()){toast(Tr.t(this,"All apps in the list are already installed."));return;}
+  if(notInstalled.isEmpty()){toast(Tr.t(this,getString(R.string.ui_b304511c5e70)));return;}
   String[] names=new String[notInstalled.size()];boolean[] chosen=new boolean[names.length];
   for(int i=0;i<names.length;i++){names[i]=notInstalled.get(i).name;chosen[i]=true;}
-  Tr.builder(this).setTitle(Tr.t(this,"Missing apps: ")+names.length+" / "+total)
+  Tr.builder(this).setTitle(Tr.t(this,getString(R.string.ui_cc4972fb0628))+names.length+" / "+total)
    .setMultiChoiceItems(names,chosen,(d,w,on)->chosen[w]=on)
-   .setNegativeButton("Cancel",null).setPositiveButton("Install",(d,w)->{
+   .setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.ui_fd6c3ebf7bef),(d,w)->{
     missing.clear();
     for(int i=0;i<names.length;i++)if(chosen[i])missing.add(notInstalled.get(i));
     openNextApp();
@@ -276,7 +277,7 @@ public final class PhoneDataActivity extends Activity {
  private void openNextApp(){
   PhoneData.App app=missing.pollFirst();
   if(app==null){nextApp.setVisibility(View.GONE);return;}
-  nextApp.setText(Tr.t(this,"Next app")+" ("+missing.size()+")");
+  nextApp.setText(Tr.t(this,getString(R.string.ui_5cbeda22f5ec))+" ("+missing.size()+")");
   nextApp.setVisibility(missing.isEmpty()?View.GONE:View.VISIBLE);
   try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id="+app.packageName)));}
   catch(ActivityNotFoundException e){startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://play.google.com/store/apps/details?id="+app.packageName)));}
