@@ -30,6 +30,25 @@ public class LanCredentialMigrationTest {
   assertFalse(prefs.getString("folderPairsEncrypted","").contains(code));
   assertEquals(code,new LanPairs(prefs,codec).get("id").code);
  }
+ @Test public void migratesLegacySinglePairWithoutLosingArchiveIdentity()throws Exception{
+  Context context=RuntimeEnvironment.getApplication();SharedPreferences prefs=context.getSharedPreferences("single-migration",0);
+  prefs.edit().clear().putString("code","host 123 fingerprint secret").putString("tree","content://tree").commit();
+  KeyGenerator keys=KeyGenerator.getInstance("AES");keys.init(256);
+  LanPairs pairs=new LanPairs(prefs,LanPairs.credentialCodec(keys.generateKey()));
+  LanPairs.Pair pair=pairs.list().get(0);
+  assertTrue(pair.ready());assertTrue(pair.legacyArchive);
+  assertEquals("fingerprint",LanRunner.archiveKey(pair,"fingerprint"));assertFalse(prefs.contains("code"));
+  assertEquals(pair.id,pairs.list().get(0).id);
+ }
+ @Test public void authenticationFailureNeverFallsBackToPlaintext()throws Exception{
+  Context context=RuntimeEnvironment.getApplication();SharedPreferences prefs=context.getSharedPreferences("corrupt-migration",0);
+  KeyGenerator keys=KeyGenerator.getInstance("AES");keys.init(256);LanPairs.Codec codec=LanPairs.credentialCodec(keys.generateKey());
+  byte[] encrypted=codec.encrypt("[]".getBytes(java.nio.charset.StandardCharsets.UTF_8));encrypted[encrypted.length-1]^=1;
+  String value=java.util.Base64.getEncoder().encodeToString(encrypted);
+  prefs.edit().clear().putString("folderPairsEncrypted",value).putString("code","old-secret").commit();
+  try{new LanPairs(prefs,codec).list();fail();}catch(org.json.JSONException expected){}
+  assertEquals(value,prefs.getString("folderPairsEncrypted",""));assertEquals("old-secret",prefs.getString("code",""));
+ }
  @Test public void failedEncryptionPreservesPlaintextForRetry()throws Exception{
   Context context=RuntimeEnvironment.getApplication();SharedPreferences prefs=context.getSharedPreferences("failed-migration",0);
   prefs.edit().clear().putString("code","legacy-secret").putString("tree","content://tree").commit();

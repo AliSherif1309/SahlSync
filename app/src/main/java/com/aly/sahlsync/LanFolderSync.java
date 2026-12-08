@@ -232,7 +232,6 @@ final class LanFolderSync {
  private static String folderPath(String prefix){return prefix.isEmpty()?prefix:prefix.substring(0,prefix.length()-1);}
 
  private Uri child(Uri folder,String name,boolean directory)throws Exception{
-  if(mode!=Mode.SEND_ONLY)FolderSync.maintainRecovery(context,folder);
   try(Cursor rows=children(folder)){
    if(!FolderSync.completeListing(rows))throw new IOException("Could not read the complete phone folder.");
    Uri result=null;
@@ -277,8 +276,7 @@ final class LanFolderSync {
    parent=parent.substring(0,parent.lastIndexOf('/'));
    Uri folder=dirs.get(parent);
    if(folder==null)break;
-   if(mode!=Mode.SEND_ONLY)FolderSync.maintainRecovery(context,folder);
-  try(Cursor rows=children(folder)){
+   try(Cursor rows=children(folder)){
     if(!FolderSync.completeListing(rows)||rows.moveToFirst())break;
    }
    if(!delete(folder))break;

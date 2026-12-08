@@ -62,9 +62,17 @@ final class FolderSync {
  static void maintainRecovery(Context context,Uri parent)throws IOException{
   List<DocumentFile> files=new ArrayList<>();
   Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(parent,DocumentsContract.getDocumentId(parent));
-  try(android.database.Cursor rows=context.getContentResolver().query(children,new String[]{Document.COLUMN_DOCUMENT_ID},null,null,null)){
+  try(android.database.Cursor rows=context.getContentResolver().query(children,new String[]{Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_LAST_MODIFIED},null,null,null)){
    if(!completeListing(rows))throw new IOException("Cannot list recovery files");
-   while(rows.moveToNext())files.add(DocumentFile.fromSingleUri(context,DocumentsContract.buildDocumentUriUsingTree(parent,rows.getString(0))));
+   int count=0;long now=System.currentTimeMillis();
+   while(rows.moveToNext()){
+    BackupCancellation.check();
+    if(++count>100000)throw new IOException("Too many recovery-folder entries");
+    String name=rows.getString(1);
+    if(Document.MIME_TYPE_DIR.equals(rows.getString(2)))continue;
+    if(recoveryName(name)!=null||staleStage(name,rows.getLong(3),now))
+     files.add(DocumentFile.fromSingleUri(context,DocumentsContract.buildDocumentUriUsingTree(parent,rows.getString(0))));
+   }
   }
   maintainRecovery(files.toArray(new DocumentFile[0]));
  }
@@ -224,7 +232,7 @@ final class FolderSync {
   }
   switch(pair.syncDeletions?direction.deletion(phone!=null,cloud!=null,receipt!=null,phoneUnchanged,cloudUnchanged):SyncDirection.Deletion.NONE){
    case DELETE_CLOUD: deleteCloud(remoteFolderId,name,path,cloud,receipt);return;
-   case DELETE_PHONE: deletePhone(remoteFolderId,name,path,phone);return;
+   case DELETE_PHONE: deletePhone(remoteFolderId,name,path,phone);maintainRecovery(context,parent);return;
    default: break;
   }
   if(receipt!=null&&(phone==null)!=(cloud==null)&&direction==SyncDirection.NEWEST)

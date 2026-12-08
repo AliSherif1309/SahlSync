@@ -48,6 +48,7 @@ final class PhoneData {
  // ---------------------------------------------------------------- export: messages + calls
 
  String exportMessages(DocumentFile folder,boolean sms,boolean calls)throws Exception{
+  cleanExportStages(folder);
   DocumentFile out=folder.createFile("application/zip","sahl-phone-staging-"+UUID.randomUUID());
   if(out==null)throw new IOException("Could not create the backup file in the chosen folder.");
   int smsCount=0,mmsCount=0,callCount=0;
@@ -325,6 +326,7 @@ final class PhoneData {
  }
 
  String exportApps(DocumentFile folder,boolean apks)throws Exception{
+  cleanExportStages(folder);
   List<App> apps=installedApps();
   String stamp=stamp();
   JSONArray list=new JSONArray();
@@ -344,6 +346,7 @@ final class PhoneData {
   if(apks){
    DocumentFile apkFolder=folder.findFile("APKs");
    if(apkFolder==null)apkFolder=folder.createDirectory("APKs");
+   if(apkFolder!=null)cleanExportStages(apkFolder);
    PackageManager pm=context.getPackageManager();
    for(App app:apps){
     BackupCancellation.check();
@@ -421,6 +424,15 @@ final class PhoneData {
   for(DocumentFile f:files){
    String name=f.getName();String stamp=name.substring(prefix.length(),Math.min(name.length(),prefix.length()+16));
    if(kept.size()<keep||kept.contains(stamp))kept.add(stamp);else f.delete();
+  }
+ }
+
+ private static void cleanExportStages(DocumentFile folder){
+  long now=System.currentTimeMillis();
+  for(DocumentFile file:folder.listFiles()){
+   String name=file.getName();
+   if(file.isFile()&&name!=null&&name.matches("sahl-phone-staging-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\\.[a-z]+)?")
+    &&file.lastModified()>0&&now-file.lastModified()>FolderSync.TEMP_MAX_AGE)file.delete();
   }
  }
 
