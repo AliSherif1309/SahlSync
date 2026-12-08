@@ -25,7 +25,7 @@ interface CloudDrive {
    this.unsupportedReason=unsupportedReason;
   }
 
-  VersionedBackup.Item toBackupItem(){return new VersionedBackup.Item(id,versionTag,size);}
+  VersionedBackup.Item toBackupItem(){return new VersionedBackup.Item(id,versionTag,size,fingerprint);}
  }
 
  final class LocalDigest {
