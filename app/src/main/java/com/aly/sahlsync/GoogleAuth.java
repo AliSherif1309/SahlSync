@@ -276,9 +276,14 @@ final class GoogleAuth {
   byte[] iv=cipher.getIV();
   byte[] enc=cipher.doFinal(plain);
   File file=new File(context.getNoBackupFilesDir(),STORE_FILE);
-  try(FileOutputStream out=new FileOutputStream(file)){
-   out.write(iv);
-   out.write(enc);
-  }
+  File temporary=File.createTempFile("google-accounts-",".tmp",file.getParentFile());
+  try{
+   try(FileOutputStream out=new FileOutputStream(temporary)){
+    out.write(iv);
+    out.write(enc);
+    out.getFD().sync();
+   }
+   android.system.Os.rename(temporary.getAbsolutePath(),file.getAbsolutePath());
+  }finally{temporary.delete();}
  }
 }

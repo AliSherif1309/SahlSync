@@ -9,12 +9,26 @@ import java.util.concurrent.TimeUnit;
 public final class LanWorker extends Worker {
  public LanWorker(@NonNull Context context,@NonNull WorkerParameters parameters){super(context,parameters);}
 
+ static String pairTag(String id){return "lan-pair-"+id;}
+
+ static Constraints constraints(LanPairs.Pair pair){
+  return new Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED)
+   .setRequiresBatteryNotLow(true).setRequiresCharging(pair.autoCharging).build();
+ }
+
+ static void cancel(Context context,String id)throws Exception{
+  WorkManager manager=WorkManager.getInstance(context);
+  manager.cancelUniqueWork("lan-auto-"+id).getResult().get();
+  manager.cancelUniqueWork(MANUAL).getResult().get(); // Requests persisted before manual work was pair-scoped.
+  manager.cancelAllWorkByTag(pairTag(id)).getResult().get();
+  manager.cancelAllWorkByTag(FolderChangeWork.tag(id,true)).getResult().get();
+ }
+
  static void schedule(Context context,LanPairs.Pair pair){
   WorkManager manager=WorkManager.getInstance(context);
   String name="lan-auto-"+pair.id;
   if(pair.autoMinutes<=0||!pair.ready()){manager.cancelUniqueWork(name);return;}
-  Constraints constraints=new Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED)
-   .setRequiresBatteryNotLow(true).setRequiresCharging(pair.autoCharging).build();
+  Constraints constraints=constraints(pair);
   boolean timed=pair.autoMinutes>=1440&&pair.autoTime>=0;
   long delay=0;
   if(timed){
@@ -33,17 +47,22 @@ public final class LanWorker extends Worker {
   manager.enqueueUniquePeriodicWork(name,changed?ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE:ExistingPeriodicWorkPolicy.UPDATE,
    new PeriodicWorkRequest.Builder(LanWorker.class,Math.max(15,pair.autoMinutes),TimeUnit.MINUTES)
     .setInitialDelay(delay,TimeUnit.MILLISECONDS)
-    .setConstraints(constraints).addTag(AUTO_TAG).setInputData(new Data.Builder().putString("pair",pair.id).build()).build());
+    .setConstraints(constraints).addTag(AUTO_TAG).addTag(pairTag(pair.id)).setInputData(new Data.Builder().putString("pair",pair.id).build()).build());
  }
 
  static final String MANUAL="lan-manual",AUTO_TAG="lan-auto";
 
  /** "Sync now": runs as a background job, so it keeps going after you leave the app. */
  static void runNow(Context context,java.util.List<String> ids){
-  Data data=new Data.Builder().putStringArray("pairs",ids.toArray(new String[0])).putBoolean("manual",true).build();
-  WorkManager.getInstance(context).enqueueUniqueWork(MANUAL,ExistingWorkPolicy.KEEP,
-   new OneTimeWorkRequest.Builder(LanWorker.class).setInputData(data)
-    .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).build());
+  WorkManager manager=WorkManager.getInstance(context);
+  synchronized(FolderChangeWork.class){
+   for(String id:ids){
+    Data data=new Data.Builder().putString("pair",id).putBoolean("manual",true).build();
+    manager.enqueueUniqueWork(MANUAL+"-"+id,ExistingWorkPolicy.KEEP,
+     new OneTimeWorkRequest.Builder(LanWorker.class).setInputData(data).addTag(MANUAL).addTag(pairTag(id))
+      .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).build());
+   }
+  }
  }
 
  /** Needed for expedited work on older Android: the notification shown while starting. */
@@ -66,24 +85,38 @@ public final class LanWorker extends Worker {
 
  @NonNull @Override public Result doWork(){
   Context context=getApplicationContext();
-  boolean manual=getInputData().getBoolean("manual",false);
+  Data input=getInputData();
+  boolean manual=input.getBoolean("manual",false),triggered=FolderChangeWork.triggered(input);
   synchronized(LanWorker.class){
    BackupCancellation.bind(this::isStopped);
    try{
-    LanPairs pairs=new LanPairs(context.getSharedPreferences("lan-sync",Context.MODE_PRIVATE));
-    String[] ids=manual?getInputData().getStringArray("pairs"):new String[]{getInputData().getString("pair")};
-    if(ids==null)return Result.success();
+    LanPairs pairs=LanPairs.open(context);
+    // Accept manual requests already persisted by earlier versions.
+    String[] ids=input.getStringArray("pairs");
+    if(ids==null)ids=new String[]{input.getString("pair")};
+    boolean retry=false,failed=false;
     for(String id:ids){
-     if(isStopped())break;
+     BackupCancellation.check();
      LanPairs.Pair pair=pairs.get(id);
-     if(pair==null||!pair.ready()||(!manual&&pair.autoMinutes<=0))continue;
-     lastUpdate=0;show(context,pair.name,"Starting…");
-     LanRunner.run(context,pairs,pair,label->show(context,pair.name,label));
-     if(isStopped()){pair.result=Tr.t(context,"Stopped. The next sync continues where it left off.");pairs.update(pair);}
+     if(pair==null||!pair.ready()||(!manual&&!triggered&&pair.autoMinutes<=0))continue;
+     FolderChangeWork.Target target=FolderChangeWork.lan(pair);
+     if(triggered&&!FolderChangedReceiver.hasGrant(context.getContentResolver(),pair.tree,
+      LanFolderSync.Mode.from(pair.mode)!=LanFolderSync.Mode.SEND_ONLY))return Result.failure();
+     long start=FolderChangeWork.begin(context,target,input);
+     if(start<0)continue;
+     LanRunner.Outcome outcome=LanRunner.Outcome.TERMINAL;
+     try{
+      lastUpdate=0;show(context,pair.name,"Starting…");
+      outcome=LanRunner.run(context,pairs,pair,label->show(context,pair.name,label),getRunAttemptCount());
+     }finally{
+      if(!isStopped())FolderChangeWork.finish(context,target,start,outcome==LanRunner.Outcome.SUCCESS);
+     }
+     retry|=outcome==LanRunner.Outcome.RETRYABLE;
+     failed|=outcome==LanRunner.Outcome.TERMINAL;
     }
-    return Result.success();
+    return retry?Result.retry():failed?Result.failure():Result.success();
    }catch(Exception error){
-    return manual?Result.failure():Result.retry();
+    return !isStopped()&&LanRunner.retryable(error,getRunAttemptCount())?Result.retry():Result.failure();
    }finally{BackupCancellation.clear();}
   }
  }

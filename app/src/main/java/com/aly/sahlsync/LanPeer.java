@@ -146,7 +146,9 @@ final class LanPeer {
     connection.setRequestProperty("If-Match",expected);
     check(connection);
     try(InputStream input=connection.getInputStream();OutputStream output=new FileOutputStream(destination)){
-     if(!expected.equals(BackupRules.hash(input,output))||destination.length()!=size)throw new Changed();
+     String hash=BackupRules.hash(input,output);
+     if(destination.length()<size)throw new EOFException("Download interrupted. Retry to continue.");
+     if(!expected.equals(hash)||destination.length()!=size)throw new Changed();
     }
    }finally{connection.disconnect();}
    return;
@@ -198,7 +200,7 @@ final class LanPeer {
      remaining-=count;moved=size-remaining;
     }
    }
-   if(remaining!=0)throw new IOException("Download interrupted. Retry to continue.");
+   if(remaining!=0)throw new EOFException("Download interrupted. Retry to continue.");
   }finally{connection.disconnect();}
  }
 
@@ -248,10 +250,15 @@ final class LanPeer {
 
  static final class Changed extends IOException {}
 
+ static final class HttpError extends IOException {
+  final int status;
+  HttpError(int status){super("The PC could not complete the request (HTTP "+status+").");this.status=status;}
+ }
+
  private static void check(HttpURLConnection connection)throws IOException{
   int status=connection.getResponseCode();
   if(status==404||status==409||status==412)throw new Changed();
   if(status==401)throw new IOException("Pair again using the code on your PC.");
-  if(status!=200)throw new IOException("The PC could not complete the request (HTTP "+status+").");
+  if(status!=200)throw new HttpError(status);
  }
 }

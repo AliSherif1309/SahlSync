@@ -20,10 +20,23 @@ final class BackupSchedule {
   throw new IllegalArgumentException("Choose at least one weekday");
  }
 
- static void cancel(Context context,String id){
+ static Operation[] cancel(Context context,String id){
   WorkManager manager=WorkManager.getInstance(context);
-  manager.cancelUniqueWork("scheduled-"+id);
-  manager.cancelAllWorkByTag(tag(id));
+  return new Operation[]{manager.cancelUniqueWork("scheduled-"+id),manager.cancelAllWorkByTag(tag(id))};
+ }
+
+ static void restore(Context context,JSONObject pair)throws Exception{
+  if(pair.optBoolean("daily")){
+   BackupWorker.enqueue(context,pair,true);
+   return;
+  }
+  if(pair.optString("scheduleGeneration").isEmpty())return;
+  long now=System.currentTimeMillis();
+  long interval=pair.optLong("scheduleInterval");
+  int days=pair.optInt("scheduleDays");
+  long due=interval>0?now+interval:days==0?pair.optLong("scheduleDate")
+   :next(Instant.ofEpochMilli(now),ZoneId.systemDefault(),pair.getInt("scheduleHour"),pair.getInt("scheduleMinute"),days);
+  if(due>now)enqueue(context,pair,due).getResult().get();
  }
 
  static Operation enqueue(Context context,JSONObject pair,long due){

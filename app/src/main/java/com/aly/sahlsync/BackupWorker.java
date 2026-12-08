@@ -16,6 +16,7 @@ public final class BackupWorker extends Worker {
  private int uploaded,downloaded,deleted,unchanged,excluded,conflicts,filesChecked;
  private String current="Connecting";
  private String folderName="Sahl Sync";
+ private SyncProvider provider=SyncProvider.ONEDRIVE;
  private void progress(){progress(0,0,false);}
  private void progress(long accepted,long total,boolean resumed){
   setProgressAsync(new Data.Builder()
@@ -27,11 +28,24 @@ public final class BackupWorker extends Worker {
  public BackupWorker(@NonNull Context c,@NonNull WorkerParameters p){super(c,p);}
  static Constraints constraints(JSONObject pair){return new Constraints.Builder().setRequiredNetworkType(pair.optBoolean("unmetered",true)?NetworkType.UNMETERED:NetworkType.CONNECTED).setRequiresCharging(pair.optBoolean("charging",false)).setRequiresBatteryNotLow(true).build();}
  static Constraints manualConstraints(JSONObject pair){return new Constraints.Builder().setRequiredNetworkType(pair.optBoolean("unmetered",true)?NetworkType.UNMETERED:NetworkType.CONNECTED).build();}
+ static String retryTag(String id){return "cloud-retry-"+id;}
+
+ static void cancelPairWork(Context context,String id)throws Exception{
+  WorkManager manager=WorkManager.getInstance(context);
+  manager.cancelUniqueWork("manual-"+id).getResult().get();
+  for(Operation operation:BackupSchedule.cancel(context,id))operation.getResult().get();
+  manager.cancelAllWorkByTag(FolderChangeWork.tag(id,false)).getResult().get();
+  manager.cancelAllWorkByTag(retryTag(id)).getResult().get();
+ }
+
  static void enqueue(Context c,JSONObject pair,boolean periodic){
   String id=pair.optString("id");Data data=new Data.Builder().putString("pair",id).putBoolean("legacyDaily",periodic).build();
   WorkManager wm=WorkManager.getInstance(c);
   if(periodic)wm.enqueueUniquePeriodicWork("scheduled-"+id,ExistingPeriodicWorkPolicy.UPDATE,new PeriodicWorkRequest.Builder(BackupWorker.class,24,TimeUnit.HOURS).setInputData(data).setConstraints(constraints(pair)).build());
-  else wm.enqueueUniqueWork("manual-"+id,ExistingWorkPolicy.KEEP,new OneTimeWorkRequest.Builder(BackupWorker.class).setInputData(data).setConstraints(manualConstraints(pair)).setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).build());
+  else synchronized(FolderChangeWork.class){
+   wm.enqueueUniqueWork("manual-"+id,ExistingWorkPolicy.KEEP,new OneTimeWorkRequest.Builder(BackupWorker.class)
+    .setInputData(data).setConstraints(manualConstraints(pair)).setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).build());
+  }
  }
  @NonNull @Override public ForegroundInfo getForegroundInfo(){
   return BackupNotifications.running(getApplicationContext(),0x40000000|(getId().hashCode()&0x3fffffff),folderName);
@@ -41,33 +55,43 @@ public final class BackupWorker extends Worker {
   // A process-wide lock also serializes manual and periodic requests for different pairs.
   synchronized(BackupWorker.class){
    BackupCancellation.bind(this::isStopped);
+   JSONObject pair=null;
+   FolderChangeWork.Target target=null;
+   long startedGeneration=-1;
+   boolean successful=false;
    try{
     BackupCancellation.check();progress();
-    JSONObject pair;
     synchronized(BackupSchedule.class){
      pair=Store.pair(c,getInputData().getString("pair"));
+     if(!pair.optBoolean("enabled",true))return Result.success();
      String generation=getInputData().getString("scheduleGeneration");
      if(generation!=null){
       if(!generation.equals(pair.optString("scheduleGeneration")))return Result.success();
       int days=pair.optInt("scheduleDays");
-      if(days!=0){
+      if(attempt()==0&&days!=0){
        long after=Math.max(System.currentTimeMillis(),getInputData().getLong("scheduleDue",0));
        long next=BackupSchedule.next(java.time.Instant.ofEpochMilli(after),java.time.ZoneId.systemDefault(),
         pair.getInt("scheduleHour"),pair.getInt("scheduleMinute"),days);
        BackupSchedule.enqueue(c,pair,next).getResult().get();
-      }else if(pair.optLong("scheduleInterval")>0){
+      }else if(attempt()==0&&pair.optLong("scheduleInterval")>0){
        BackupSchedule.enqueue(c,pair,System.currentTimeMillis()+pair.getLong("scheduleInterval")).getResult().get();
       }
-      if(getRunAttemptCount()==0)Store.history(c,pair.optString("id"),"Scheduled backup started.");
+      if(attempt()==0)Store.history(c,pair.optString("id"),"Scheduled backup started.");
      }else if(getInputData().getBoolean("legacyDaily",false)&&!pair.optBoolean("daily"))return Result.success();
     }
     SyncPair syncPair=SyncPair.fromJson(pair);
+    provider=syncPair.provider;
+    target=FolderChangeWork.cloud(pair);
+    startedGeneration=FolderChangeWork.begin(c,target,getInputData());
+    if(startedGeneration<0)return Result.success();
     folderName=syncPair.name.isEmpty()?"Sahl Sync":syncPair.name;
     notifyEnabled=syncPair.notify;
-    if(!isScheduled())startManualForeground(c);
+    if(!isScheduled()&&!FolderChangeWork.triggered(getInputData()))startManualForeground(c);
     BackupCancellation.check();
     CloudDrive drive=openDrive(c,syncPair);
     Uri tree=Uri.parse(syncPair.local);
+    if(FolderChangeWork.triggered(getInputData())&&!FolderChangedReceiver.hasGrant(c.getContentResolver(),syncPair.local,syncPair.direction!=SyncDirection.UPLOAD))
+     throw new SecurityException("Local folder permission is unavailable; select it again");
     DocumentFile local=DocumentFile.fromTreeUri(c,tree);
     if(local==null||!local.isDirectory()||!local.canRead())throw new IOException("Local folder permission is unavailable; select it again");
     FolderSync sync=new FolderSync(c,drive,syncPair,this::reportFolderProgress);
@@ -78,16 +102,27 @@ public final class BackupWorker extends Worker {
     BackupCancellation.check();
     Store.history(c,getInputData().getString("pair"),(getInputData().getString("scheduleGeneration")!=null?"Scheduled backup finished: ":"Backup finished: ")+counts+", "+excluded+" excluded, "+conflicts+" conflicts.");
     notifyResult(counts+", "+conflicts+" conflicts.");
-    if(conflicts==0)return Result.success(new Data.Builder().putString("summary","Completed: "+counts).build());
+    if(conflicts==0){
+     successful=true;
+     Store.markSyncSuccessful(c,System.currentTimeMillis());
+     return Result.success(new Data.Builder().putString("summary","Completed: "+counts).build());
+    }
     return Result.failure(new Data.Builder().putString("summary",counts+", "+conflicts+" conflicts. See Backup activity.").build());
    }catch(CloudDrive.HttpError e){
     if(isStopped())return Result.failure();
-    Store.history(c,getInputData().getString("pair"),current+": "+(e.retryable&&getRunAttemptCount()<BackupRetry.MAX_RETRIES?"Cloud service is busy. Automatic retry queued.":e.getMessage()+". Check connection, sign-in, quota and destination access; then tap Back up now to retry."));
-    if(e.retryable&&getRunAttemptCount()<BackupRetry.MAX_RETRIES)return Result.retry();
+    Store.history(c,getInputData().getString("pair"),current+": "+(e.retryable&&attempt()<BackupRetry.MAX_RETRIES?"Cloud service is busy. Automatic retry queued.":e.getMessage()+". Check connection, sign-in, quota and destination access; then tap Back up now to retry."));
+    if(e.retryable&&attempt()<BackupRetry.MAX_RETRIES){
+     long delay=BackupRetry.retryAfterMillis(e.retryAfter,System.currentTimeMillis());
+     if(delay<=0||pair==null)return Result.retry();
+     try{
+      deferRetry(c,pair,delay);
+      return Result.success(new Data.Builder().putString("summary","Cloud service is busy. Automatic retry queued.").build());
+     }catch(Exception enqueueFailed){return Result.retry();}
+    }
     notifyResult("Could not finish. Open Backup activity to see details.");
     return Result.failure();
    }catch(CloudDrive.ConnectionInterrupted e){
-    boolean retry=!isStopped()&&getRunAttemptCount()<BackupRetry.MAX_RETRIES;
+    boolean retry=!isStopped()&&attempt()<BackupRetry.MAX_RETRIES;
     Store.history(c,getInputData().getString("pair"),current+": "+(retry
      ?"Upload interrupted. Automatic retry queued."
      :"Upload interrupted. Tap Back up now to retry."));
@@ -111,7 +146,11 @@ public final class BackupWorker extends Worker {
     Store.history(c,getInputData().getString("pair"),isStopped()?"Backup stopped ("+stopReasonLabel()+"); completed uploads are kept.":current+": stopped after "+uploaded+" uploads. "+failureHint(e)+" Tap Back up now to retry; completed files are kept.");
     notifyResult("Could not finish. Open Backup activity to see details.");
     return Result.failure();
-   }finally{BackupCancellation.clear();}
+   }finally{
+    try{
+     if(target!=null&&startedGeneration>=0&&!isStopped())FolderChangeWork.finish(c,target,startedGeneration,successful);
+    }finally{BackupCancellation.clear();}
+   }
   }
  }
  private void reportFolderProgress(FolderSync sync,String path){
@@ -126,16 +165,31 @@ public final class BackupWorker extends Worker {
   progress();
  }
 
+ private int attempt(){return getRunAttemptCount()+getInputData().getInt("priorAttempts",0);}
+
+ private void deferRetry(Context context,JSONObject pair,long delay)throws Exception{
+  BackupCancellation.check();
+  String tag=retryTag(pair.getString("id"));
+  Data input=new Data.Builder().putAll(getInputData()).putInt("priorAttempts",attempt()+1).build();
+  Constraints requestConstraints=isScheduled()||FolderChangeWork.triggered(input)?constraints(pair):manualConstraints(pair);
+  OneTimeWorkRequest.Builder request=new OneTimeWorkRequest.Builder(BackupWorker.class)
+   .setInputData(input).setConstraints(requestConstraints).setInitialDelay(delay,TimeUnit.MILLISECONDS).addTag(tag);
+  if(isScheduled())request.addTag(BackupSchedule.tag(pair.getString("id")));
+  else if(FolderChangeWork.triggered(input))request.addTag(FolderChangeWork.tag(pair.getString("id"),false));
+  WorkManager.getInstance(context).enqueueUniqueWork(tag+"-"+getId(),ExistingWorkPolicy.KEEP,request.build()).getResult().get();
+ }
+
  private Result signInRequired(Context context){
   if(isStopped())return Result.failure();
-  Store.history(context,getInputData().getString("pair"),"Microsoft sign-in required. Check your OneDrive account in Sahl Sync.");
-  notifyResult("Microsoft sign-in required. Open Sahl Sync to check your account.");
-  return Result.failure(new Data.Builder().putString("summary","Microsoft sign-in required. Connect this account and retry.").build());
+  String account=provider==SyncProvider.GOOGLE_DRIVE?"Google":"Microsoft";
+  Store.history(context,getInputData().getString("pair"),account+" sign-in required. Check your "+provider.displayName+" account in Sahl Sync.");
+  notifyResult(account+" sign-in required. Open Sahl Sync to check your account.");
+  return Result.failure(new Data.Builder().putString("summary",account+" sign-in required. Connect this account and retry.").build());
  }
 
  private Result retryConnection(Context context,String reason){
   if(isStopped())return Result.failure();
-  boolean retry=getRunAttemptCount()<BackupRetry.MAX_RETRIES;
+  boolean retry=attempt()<BackupRetry.MAX_RETRIES;
   Store.history(context,getInputData().getString("pair"),reason
    +(retry?" Automatic retry queued.":" Retry limit reached. Check your connection and try again."));
   if(retry)return Result.retry();

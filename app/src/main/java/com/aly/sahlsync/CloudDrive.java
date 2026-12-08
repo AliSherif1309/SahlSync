@@ -50,11 +50,16 @@ interface CloudDrive {
 
  final class HttpError extends IOException {
   final int status;
+  final String retryAfter;
   final boolean retryable,conflict;
   HttpError(String provider,int status){
+   this(provider,status,null);
+  }
+  HttpError(String provider,int status,String retryAfter){
    super(provider+" returned HTTP "+status);
+   this.retryAfter=retryAfter;
    this.status=status;
-   this.retryable=status==429||status>=500;
+   this.retryable=status==429||status>=500&&status<=599;
    this.conflict=status==409||status==412;
   }
  }
@@ -70,6 +75,8 @@ interface CloudDrive {
  boolean hasUploadCheckpoint(String parentId,String name,String sha256);
  RemoteItem resumeUpload(String parentId,String name,File source,String sha256)throws Exception;
  void delete(String itemId,String versionTag)throws Exception;
+ /** Providers without a conditional delete tied to child contents keep the folder. */
+ default void deleteEmptyFolder(String itemId)throws Exception{}
  boolean wantsQuickXor();
  boolean wantsMd5();
  boolean matchesFingerprint(RemoteItem item,LocalDigest local);

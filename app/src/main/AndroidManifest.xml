@@ -17,6 +17,10 @@
  <uses-permission android:name="android.permission.WRITE_CALL_LOG" />
  <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
  <application android:label="Sahl Sync" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/SahlTheme" android:allowBackup="false" android:fullBackupContent="false" android:usesCleartextTraffic="false" android:supportsRtl="true">
+  <activity android:name=".SahlCore$CrashActivity" android:exported="false" />
+  <receiver android:name=".FolderChangedReceiver" android:exported="true" android:permission="com.sahl.permission.UNION">
+   <intent-filter><action android:name="com.sahl.sync.ACTION_FOLDER_CHANGED" /></intent-filter>
+  </receiver>
   <receiver android:name=".UpdateCheckReceiver" android:exported="false" />
   <service android:name="androidx.work.impl.foreground.SystemForegroundService"
    android:foregroundServiceType="dataSync" tools:node="merge" />

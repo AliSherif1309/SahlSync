@@ -73,6 +73,29 @@ class LanCompanionTest(unittest.TestCase):
         self.assertEqual((self.folder / "notes" / "phone.txt").read_bytes(), b"updated")
         self.assertFalse(list(self.folder.rglob("sahl-sync-staging-*")))
 
+    def test_manifest_reports_unreadable_directory_and_preserves_safe_entries(self):
+        from unittest.mock import patch
+
+        nested = self.folder / "unreadable"
+        nested.mkdir()
+        (nested / "hidden.txt").write_text("hidden")
+        original = Path.iterdir
+
+        def list_directory(path):
+            if path == nested:
+                raise PermissionError("Unavailable directory")
+            return original(path)
+
+        with patch.object(Path, "iterdir", list_directory):
+            status, manifest = self.request("GET", "/v1/manifest")
+
+        self.assertEqual(status, 200)
+        manifest = json.loads(manifest)
+        self.assertEqual(list(manifest["files"]), ["pc.txt"])
+        self.assertTrue(manifest["incomplete"])
+        self.assertEqual(manifest["skipped"], 1)
+        self.assertEqual(manifest["skippedPaths"], ["unreadable"])
+
     def test_interrupted_upload_keeps_original_file(self):
         host, port = self.server.server_address
         client = http.client.HTTPSConnection(host, port, context=self.client_tls, timeout=10)

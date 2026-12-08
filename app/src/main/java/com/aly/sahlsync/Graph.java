@@ -39,7 +39,11 @@ final class Graph {
  Graph(TokenSource tokens){authorization=new Authorization(tokens);}
  static final class HttpError extends IOException {
   final int status;
-  HttpError(int status){super("OneDrive returned HTTP "+status);this.status=status;}
+  final String retryAfter;
+  HttpError(int status){this(status,null);}
+  HttpError(int status,String retryAfter){
+   super("OneDrive returned HTTP "+status);this.status=status;this.retryAfter=retryAfter;
+  }
  }
  JSONObject json(String method,String path,JSONObject body) throws Exception {
   return request(method,ROOT+path,body==null?null:body.toString().getBytes(StandardCharsets.UTF_8),"application/json");

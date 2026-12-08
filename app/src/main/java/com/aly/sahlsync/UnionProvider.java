@@ -7,8 +7,6 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import java.util.List;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 /**
  * Sahl Union door of Sahl Sync (only apps signed with the Sahl key can open it):
@@ -31,12 +29,7 @@ public class UnionProvider extends ContentProvider {
    for(SyncPair p:pairs){
     if(!p.account.trim().isEmpty()){signedIn=true;break;}
    }
-   long lastSync=0L;
-   JSONArray recent=Store.historyList(c,null,1);
-   if(recent.length()>0){
-    JSONObject top=recent.optJSONObject(0);
-    if(top!=null)lastSync=top.optLong("time",0L);
-   }
+   long lastSync=Store.lastSuccessfulSync(c);
    out.addRow(new Object[]{pairs.size(),signedIn?1:0,lastSync});
   }catch(Exception e){
    out.addRow(new Object[]{0,0,0L});

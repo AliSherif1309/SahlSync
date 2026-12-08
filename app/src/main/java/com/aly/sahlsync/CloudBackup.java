@@ -112,7 +112,10 @@ final class CloudBackup implements VersionedBackup.Backend {
    List<CloudDrive.RemoteItem> all=versions(drive,pair,path);
    int keep=pair.keepVersions;
    if(keep<=0)return;
-   for(int i=keep;i<all.size();i++)drive.delete(all.get(i).id,null);
+   for(int i=keep;i<all.size();i++){
+    CloudDrive.RemoteItem item=all.get(i);
+    if(!item.versionTag.isEmpty())drive.delete(item.id,item.versionTag);
+   }
   }catch(Exception ignored){/* Cleanup is best-effort and never blocks a sync. */}
  }
 

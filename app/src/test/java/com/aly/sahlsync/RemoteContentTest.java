@@ -7,13 +7,13 @@ import java.util.*;
 
 public class RemoteContentTest {
  static final class Reply extends HttpURLConnection {
-  final int status;final String location;final byte[] bytes;final Map<String,String> headers=new HashMap<>();boolean disconnected;
+  final int status;final String location;final byte[] bytes;final Map<String,String> headers=new HashMap<>();boolean disconnected;String retryAfter;
   Reply(int status,String location,String data)throws Exception{super(new URL("https://example.com"));this.status=status;this.location=location;this.bytes=data.getBytes(java.nio.charset.StandardCharsets.UTF_8);}
   @Override public void connect(){}
   @Override public void disconnect(){disconnected=true;}
   @Override public boolean usingProxy(){return false;}
   @Override public int getResponseCode(){return status;}
-  @Override public String getHeaderField(String key){return "Location".equals(key)?location:null;}
+  @Override public String getHeaderField(String key){return "Location".equals(key)?location:"Retry-After".equals(key)?retryAfter:null;}
   @Override public long getContentLengthLong(){return bytes.length;}
   @Override public InputStream getInputStream(){return new ByteArrayInputStream(bytes);}
   @Override public void setRequestProperty(String key,String value){headers.put(key,value);}
@@ -54,5 +54,25 @@ public class RemoteContentTest {
   Reply loop=new Reply(302,"https://graph.microsoft.com/content","");int[] opens={0};
   try{RemoteContent.sha256("https://graph.microsoft.com/content","token",uri->{opens[0]++;return loop;});fail();}catch(IOException expected){}
   assertEquals(6,opens[0]);
+ }
+ @Test public void preservesTransientGraphAndRedirectResponseDetails()throws Exception{
+  Reply graph=new Reply(302,"https://files.1drv.com/download","");
+  for(int code:new int[]{429,503}){
+   Reply busy=new Reply(code,null,"");busy.retryAfter="90";
+   for(boolean redirect:new boolean[]{false,true}){
+    try{
+     RemoteContent.sha256("https://graph.microsoft.com/content","token",
+      uri->redirect&&uri.getHost().equals("graph.microsoft.com")?graph:busy);
+     fail();
+    }catch(Graph.HttpError error){
+     assertEquals(code,error.status);
+     assertEquals("90",error.retryAfter);
+     assertEquals(90000,BackupRetry.retryAfterMillis(error.retryAfter,0));
+    }
+   }
+  }
+  assertEquals(60000,BackupRetry.retryAfterMillis("Tue, 8 Dec 2026 12:01:00 GMT",
+   java.time.Instant.parse("2026-12-08T12:00:00Z").toEpochMilli()));
+  assertEquals(0,BackupRetry.retryAfterMillis("not a delay",0));
  }
 }

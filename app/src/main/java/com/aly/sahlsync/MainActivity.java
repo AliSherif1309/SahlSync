@@ -747,8 +747,12 @@ public final class MainActivity extends Activity {
    if(result!=RESULT_OK||data==null||data.getData()==null||id==null)return;
    try{
     takeFolderGrant(data);
-    if(!FolderSync.writable(getContentResolver(),data.getData())){message("Allow write access when choosing the folder.");return;}
     JSONObject pair=Store.pair(this,id);
+    boolean writes=SyncDirection.from(pair.optString("direction"))!=SyncDirection.UPLOAD;
+    if(!FolderChangedReceiver.hasGrant(getContentResolver(),data.getData().toString(),writes)){
+     message(writes?"Allow write access when choosing the folder.":"Allow read access when choosing the folder.");
+     return;
+    }
     changeFolders(pair.put("local",data.getData().toString()),"Phone folder changed");
    }catch(Exception e){message("Could not change the phone folder.");}
    return;
@@ -884,12 +888,29 @@ public final class MainActivity extends Activity {
  /** Saves new folders and resets sync records, so the next run compares both folders fresh and deletes nothing. */
  private void changeFolders(JSONObject pair,String note)throws Exception{
   String id=pair.getString("id");
-  synchronized(BackupSchedule.class){Store.update(this,pair);}
-  WorkManager.getInstance(this).cancelUniqueWork("manual-"+id);
-  Store.forgetAll(this,id);
-  Store.history(this,id,note+". The next sync compares both folders fresh; nothing is deleted on that run.");
-  message(note+". Tap Back up now to sync.");
-  draw();loadAccount();
+  io.execute(()->{
+   try{
+    BackupWorker.cancelPairWork(this,id);
+    synchronized(BackupWorker.class){
+     synchronized(BackupSchedule.class){
+      synchronized(FolderChangeWork.class){
+       // Catch work queued while cancellation was draining the old mapping.
+       BackupWorker.cancelPairWork(this,id);
+       JSONObject updated=Store.pair(this,id);
+       for(String field:new String[]{"local","provider","remote","remoteName","account","accountLabel"})
+        if(pair.has(field))updated.put(field,pair.get(field));
+       if(!updated.optString("scheduleGeneration").isEmpty())
+        updated.put("scheduleGeneration",UUID.randomUUID().toString());
+       Store.remap(this,updated);
+       FolderChangeWork.reset(this,id,false);
+       BackupSchedule.restore(this,updated);
+      }
+     }
+    }
+    Store.history(this,id,note+". The next sync compares both folders fresh; nothing is deleted on that run.");
+    runOnUiThread(()->{if(!isDestroyed()){message(note+". Tap Back up now to sync.");draw();loadAccount();}});
+   }catch(Exception error){runOnUiThread(()->{if(!isDestroyed())message("Could not change the backup folders.");});}
+  });
  }
  private void configurePair(SyncProvider provider,String remote,String remoteName,String accountId,String accountLabel){
   LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);int pad=SahlTheme.dp(this,20);form.setPadding(pad,pad,pad,pad);

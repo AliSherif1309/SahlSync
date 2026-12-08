@@ -33,6 +33,7 @@ final class RemoteContent {
      address=address.resolve(location);continue;
     }
     if(hop==0&&code==401)throw new Graph.HttpError(code);
+    if(code==429||code>=500&&code<=599)throw new Graph.HttpError(code,connection.getHeaderField("Retry-After"));
     if(code!=200)throw new IOException("Content verification returned HTTP "+code);
     BackupRules.requireFileSize(connection.getContentLengthLong());
     try(InputStream in=connection.getInputStream()){return BackupRules.hash(in,output);}

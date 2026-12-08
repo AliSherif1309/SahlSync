@@ -67,6 +67,18 @@ final class OneDriveDrive implements CloudDrive {
   call(()->{graph.delete(itemId,versionTag);return null;});
  }
 
+ @Override public void deleteEmptyFolder(String itemId)throws Exception{
+  call(()->{
+   JSONObject folder=graph.json("GET","/me/drive/items/"+android.net.Uri.encode(itemId)+"?$select=folder,cTag",null);
+   String tag=folder.optString("cTag");
+   if(folder.has("folder")&&!tag.isEmpty()&&graph.children(itemId).length()==0){
+    try{graph.delete(itemId,tag);}
+    catch(Graph.HttpError changed){if(changed.status!=404&&changed.status!=412)throw changed;}
+   }
+   return null;
+  });
+ }
+
  @Override public boolean wantsQuickXor(){return true;}
  @Override public boolean wantsMd5(){return false;}
 
@@ -112,6 +124,6 @@ final class OneDriveDrive implements CloudDrive {
   try{return action.run();}
   catch(Auth.SignInRequired e){throw new AuthRequired(e.getMessage(),e);}
   catch(UploadSession.ConnectionFailure e){throw new ConnectionInterrupted(e.getMessage(),e);}
-  catch(Graph.HttpError e){throw new HttpError("OneDrive",e.status);}
+  catch(Graph.HttpError e){throw new HttpError("OneDrive",e.status,e.retryAfter);}
  }
 }

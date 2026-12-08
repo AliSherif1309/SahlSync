@@ -2,6 +2,9 @@ package com.aly.sahlsync;
 
 import android.content.Context;
 import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
+import android.database.Cursor;
 import androidx.documentfile.provider.DocumentFile;
 import org.json.JSONObject;
 import java.io.*;
@@ -20,13 +23,15 @@ final class LanFolderSync {
  private final Map<String,String> names=new HashMap<>();
  private final Consumer<String> progress;
  private int visited,skipped,deleted;
+ boolean complete;
  /** Live position for the progress bar: files done / files to check. */
  static volatile int done,todo;
  private long lastReport;
  private boolean syncDeletions=true;
  private Map<String,Store.LanFileState> priorState=Collections.emptyMap();
  private final Map<String,String> newLast=new HashMap<>(),newSig=new HashMap<>(),newHash=new HashMap<>();
- private final Map<String,DocumentFile> dirs=new HashMap<>();
+ private final Map<String,Uri> dirs=new HashMap<>();
+ private final Set<String> skippedPaths=new HashSet<>();
 
  LanFolderSync deletions(boolean enabled){syncDeletions=enabled;return this;}
 
@@ -39,58 +44,69 @@ final class LanFolderSync {
  }
 
  private static final class LocalFile {
-  final DocumentFile document;
+  final Uri document;
   final String hash;
   final long modified;
-  LocalFile(DocumentFile document,String hash,long modified){this.document=document;this.hash=hash;this.modified=modified;}
+  LocalFile(Uri document,String hash,long modified){this.document=document;this.hash=hash;this.modified=modified;}
  }
 
  String run(Uri uri)throws Exception{
   versions=new LanVersions(context,archiveKey,uri.toString());
   priorState=Store.lanState(context,archiveKey);
   DocumentFile folder=DocumentFile.fromTreeUri(context,uri);
-  if(folder==null||!folder.isDirectory()||!FolderSync.writable(context.getContentResolver(),uri))
-   throw new IOException("Choose a writable phone folder again.");
+  if(folder==null||!folder.isDirectory()||!folder.canRead()||(mode!=Mode.SEND_ONLY&&!FolderSync.writable(context.getContentResolver(),uri)))
+   throw new IOException("Phone folder permission is unavailable. Choose it again.");
   done=0;todo=0;LanPeer.track("",0,0);
   progress.accept("Checking phone files…");
-  scan(folder,"",0);
+  scan(folder.getUri(),"",0);
   progress.accept("Checking PC files…");
   JSONObject inventory=peer.inventory(),pcFiles=inventory.getJSONObject("files");
   if(inventory.optInt("resume")==1)peer.enableResume(context.getCacheDir(),archiveKey+"\n"+uri);
-  skipped+=inventory.getInt("skipped");
+  int remoteSkipped=inventory.getInt("skipped");
+  org.json.JSONArray omitted=inventory.optJSONArray("skippedPaths");
+  if(omitted!=null)for(int i=0;i<omitted.length();i++)skippedPaths.add(omitted.getString(i).toLowerCase(Locale.ROOT));
   if(pcFiles.length()>MAX_ITEMS)throw new IOException("PC folder has too many files.");
   Set<String> paths=new TreeSet<>(phoneFiles.keySet());
+  Map<String,JSONObject> remoteFiles=new HashMap<>();
   for(Iterator<String> it=pcFiles.keys();it.hasNext();){
    String path=it.next();
-   validate(path);
+   try{validate(path);}catch(IllegalArgumentException unsupported){skip(path);continue;}
+   JSONObject entry=pcFiles.optJSONObject(path);
+   if(entry==null||!entry.optString("hash").matches("[0-9a-f]{64}")||entry.optLong("size",-1)<0){skip(path);continue;}
    registerName(path);
+   remoteFiles.put(path,entry);
    paths.add(path);
   }
+  boolean inventoryComplete=inventoryComplete(skipped,remoteSkipped,inventory.optBoolean("incomplete",true));
+  skipped+=remoteSkipped;
+  if(!inventoryComplete)progress.accept("Folder scan incomplete. Deletions are paused for this sync.");
   if(paths.size()>MAX_ITEMS)throw new IOException("Combined folders have more than 100,000 files.");
   int sent=0,received=0,checked=0,unchanged=0,conflicts=0;
   List<String> examples=new ArrayList<>();
   todo=paths.size();
+  if(!inventoryComplete)for(Map.Entry<String,Store.LanFileState> entry:priorState.entrySet())
+   if(!entry.getValue().lastHash.isEmpty())newLast.put(entry.getKey(),entry.getValue().lastHash);
   for(String path:paths){
    BackupCancellation.check();
    done=checked;
    progress.accept(checked+" / "+paths.size()+" files checked · "+(sent+received)+" synced\n"+path);
    LocalFile phone=phoneFiles.get(path);
-   JSONObject pc=pcFiles.optJSONObject(path);
+   JSONObject pc=remoteFiles.get(path);
    String local=phone==null?"":phone.hash,remote=pc==null?"":pc.getString("hash");
-   if(pc!=null&&(!remote.matches("[0-9a-f]{64}")||pc.getLong("size")<0))throw new IOException("Invalid PC file inventory.");
    try{
     Store.LanFileState prev=priorState.get(path);
     String last=prev==null?"":prev.lastHash;
-    if(mode==Mode.TWO_WAY&&syncDeletions&&!last.isEmpty()){
-     if(phone==null&&pc!=null&&remote.equals(last)){deletePc(path,remote,pc.getLong("size"));deleted++;checked++;continue;}
-     if(pc==null&&phone!=null&&local.equals(last)){deletePhone(path,phone);deleted++;checked++;continue;}
-    }
+    boolean pathSkipped=isSkipped(path);
+    Action action=plan(mode,local,remote,phone==null?0:phone.modified,pc==null?0:pc.optLong("modified"),
+     last,syncDeletions&&inventoryComplete,pathSkipped);
     if(!last.isEmpty())newLast.put(path,last);
-    switch(action(mode,local,remote,phone==null?0:phone.modified,pc==null?0:pc.optLong("modified"))){
+    switch(action){
+     case DELETE_PC: deletePc(path,remote,pc.getLong("size"));deleted++;newLast.remove(path);break;
+     case DELETE_PHONE: deletePhone(path,phone);deleted++;newLast.remove(path);break;
      case UNCHANGED: unchanged++;newLast.put(path,local);break;
-     case SKIP: skipped++;break;
+     case SKIP: if(!pathSkipped)skipped++;break;
      case SEND: upload(path,phone,remote,pc==null?0:pc.getLong("size"));sent++;newLast.put(path,phone.hash);break;
-     case RECEIVE: download(folder,path,local,remote,pc.getLong("size"));received++;newLast.put(path,remote);break;
+     case RECEIVE: download(folder.getUri(),path,local,remote,pc.getLong("size"));received++;newLast.put(path,remote);break;
      case CONFLICT: throw new LanPeer.Changed();
     }
    }catch(LanPeer.Changed conflict){
@@ -105,11 +121,14 @@ final class LanFolderSync {
   for(String p:savePaths){
    merged.put(p,new Store.LanFileState(newLast.get(p),newSig.get(p),newHash.get(p)));
   }
+  BackupCancellation.check();
   Store.saveLanState(context,archiveKey,merged);
   String summary=checked+" files checked · "+(sent+received)+" synced ("+sent+" sent, "+received+" received"
    +(deleted>0?", "+deleted+" deleted":"")+")"
    +"\n"+unchanged+" unchanged · "+skipped+" skipped · "+conflicts+" conflicts";
+  if(!inventoryComplete)summary+="\nFolder scan incomplete or PC app needs updating. Deletions were paused.";
   if(!examples.isEmpty())summary+="\nReview on both devices:\n"+String.join("\n",examples);
+  complete=inventoryComplete&&conflicts==0;
   return summary;
  }
 
@@ -124,7 +143,7 @@ final class LanFolderSync {
   }
  }
 
- enum Action { UNCHANGED, SEND, RECEIVE, SKIP, CONFLICT }
+ enum Action { UNCHANGED, SEND, RECEIVE, SKIP, CONFLICT, DELETE_PC, DELETE_PHONE }
 
  static Action action(Mode mode,String phone,String pc,long phoneModified,long pcModified){
   if(phone.equals(pc))return Action.UNCHANGED;
@@ -135,29 +154,59 @@ final class LanFolderSync {
   return mode==Mode.SEND_ONLY?Action.SKIP:Action.RECEIVE;
  }
 
- private void scan(DocumentFile folder,String prefix,int depth)throws Exception{
-  if(depth>=32)throw new IOException("Phone folder nesting limit reached.");
-  // Query directly so unavailable folders cannot look empty.
-  Uri parent=folder.getUri();
-  Uri children=android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(parent,
-   android.provider.DocumentsContract.getDocumentId(parent));
-  String[] columns={"document_id","_display_name","mime_type","_size",android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED};
-  try(android.database.Cursor rows=context.getContentResolver().query(children,columns,null,null,null)){
-   if(rows==null)throw new IOException("Could not read the phone folder.");
+ static Action plan(Mode mode,String phone,String pc,long phoneModified,long pcModified,String last,
+  boolean allowDeletes,boolean pathSkipped){
+  if(pathSkipped)return Action.SKIP;
+  if(allowDeletes&&mode==Mode.TWO_WAY&&!last.isEmpty()){
+   if(phone.isEmpty()&&pc.equals(last))return Action.DELETE_PC;
+   if(pc.isEmpty()&&phone.equals(last))return Action.DELETE_PHONE;
+  }
+  return action(mode,phone,pc,phoneModified,pcModified);
+ }
+
+ static boolean inventoryComplete(int phoneSkipped,int pcSkipped,boolean pcIncomplete){
+  return phoneSkipped==0&&pcSkipped==0&&!pcIncomplete;
+ }
+
+ private void skip(String path){
+  skipped++;
+  skippedPaths.add(path.toLowerCase(Locale.ROOT));
+ }
+
+ private boolean isSkipped(String path){
+  if(skippedPaths.contains(""))return true;
+  for(String key=path.toLowerCase(Locale.ROOT);;key=key.substring(0,key.lastIndexOf('/'))){
+   if(skippedPaths.contains(key))return true;
+   if(!key.contains("/"))return false;
+  }
+ }
+
+ private Cursor children(Uri parent){
+  Uri uri=DocumentsContract.buildChildDocumentsUriUsingTree(parent,DocumentsContract.getDocumentId(parent));
+  String[] columns={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,
+   Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED};
+  return context.getContentResolver().query(uri,columns,null,null,null);
+ }
+
+ private void scan(Uri folder,String prefix,int depth)throws Exception{
+  if(depth>=32){skip(prefix.substring(0,prefix.length()-1));return;}
+  try(Cursor rows=children(folder)){
+   if(!FolderSync.completeListing(rows)){skip(folderPath(prefix));return;}
    while(rows.moveToNext()){
     BackupCancellation.check();
     if(++visited>MAX_ITEMS)throw new IOException("Phone folder has more than 100,000 items.");
     String name=rows.getString(1);
-    if(name==null)throw new IOException("Phone file name is unavailable.");
+    if(name==null){skip(folderPath(prefix));continue;}
     if(FolderSync.reserved(name))continue;
     String path=prefix+name;
-    try{validate(path);}catch(IllegalArgumentException error){skipped++;continue;}
+    try{validate(path);}catch(IllegalArgumentException error){skip(path);continue;}
     registerName(path);
-    DocumentFile item=DocumentFile.fromSingleUri(context,android.provider.DocumentsContract.buildDocumentUriUsingTree(parent,rows.getString(0)));
-    if(item==null)throw new IOException("Could not access a phone file.");
-    if("vnd.android.document/directory".equals(rows.getString(2))){dirs.put(path,item);scan(item,path+"/",depth+1);}
+    String id=rows.getString(0),mime=rows.getString(2);
+    if(id==null||mime==null){skip(path);continue;}
+    Uri item=DocumentsContract.buildDocumentUriUsingTree(folder,id);
+    if(Document.MIME_TYPE_DIR.equals(mime)){dirs.put(path,item);scan(item,path+"/",depth+1);}
     else{
-     if(rows.getLong(3)>BackupRules.MAX_FILE_BYTES){skipped++;continue;}
+     if(rows.getLong(3)>BackupRules.MAX_FILE_BYTES){skip(path);continue;}
      try{
       if(System.currentTimeMillis()-lastReport>250){
        lastReport=System.currentTimeMillis();
@@ -165,14 +214,42 @@ final class LanFolderSync {
       }
       String signature=rows.getLong(3)+":"+rows.getLong(4);
       Store.LanFileState cached=priorState.get(path);
-      String digest=cached!=null&&rows.getLong(4)>0&&signature.equals(cached.sig)?cached.hash:hash(item,null);
+      String digest=cached!=null&&!cached.hash.isEmpty()&&rows.getLong(4)>0&&signature.equals(cached.sig)?cached.hash:hash(item,null);
+      if(phoneFiles.containsKey(path))throw new IllegalStateException("Duplicate file name in phone folder.");
       newSig.put(path,signature);
       newHash.put(path,digest);
-      if(phoneFiles.put(path,new LocalFile(item,digest,rows.getLong(4)))!=null)throw new IOException("Duplicate file name in phone folder.");
-     }catch(BackupRules.FileTooLarge error){skipped++;}
+      phoneFiles.put(path,new LocalFile(item,digest,rows.getLong(4)));
+     }catch(InterruptedIOException cancelled){throw cancelled;}
+      catch(IOException|SecurityException unreadable){skip(path);}
     }
    }
+  }catch(android.database.SQLException|android.database.StaleDataException|SecurityException unavailable){skip(folderPath(prefix));}
+ }
+
+ private static String folderPath(String prefix){return prefix.isEmpty()?prefix:prefix.substring(0,prefix.length()-1);}
+
+ private Uri child(Uri folder,String name,boolean directory)throws Exception{
+  try(Cursor rows=children(folder)){
+   if(!FolderSync.completeListing(rows))throw new IOException("Could not read the complete phone folder.");
+   Uri result=null;
+   while(rows.moveToNext()){
+    if(!name.equalsIgnoreCase(rows.getString(1)))continue;
+    if(result!=null||!name.equals(rows.getString(1))||directory!=Document.MIME_TYPE_DIR.equals(rows.getString(2)))
+     throw new LanPeer.Changed();
+    result=DocumentsContract.buildDocumentUriUsingTree(folder,rows.getString(0));
+   }
+   return result;
   }
+ }
+
+ private Uri create(Uri folder,String mime,String name)throws IOException{
+  Uri result=DocumentsContract.createDocument(context.getContentResolver(),folder,mime,name);
+  if(result==null)throw new IOException("Could not create "+name+" on the phone.");
+  return result;
+ }
+
+ private boolean delete(Uri item)throws IOException{
+  return DocumentsContract.deleteDocument(context.getContentResolver(),item);
  }
 
  /** Deleted on the phone: keep a copy in Version history, then the PC moves its file to a recovery folder. */
@@ -188,12 +265,18 @@ final class LanFolderSync {
   versions.save(path,"Phone",phone.hash,copy->{
    try(OutputStream out=new FileOutputStream(copy)){if(!phone.hash.equals(hash(phone.document,out)))throw new LanPeer.Changed();}
   });
-  if(!phone.document.delete())throw new IOException("Could not remove the phone file.");
+  BackupCancellation.check();
+  if(!phone.hash.equals(hash(phone.document,null)))throw new LanPeer.Changed();
+  if(!delete(phone.document))throw new IOException("Could not remove the phone file.");
   // Remove folders that are now empty, so a folder deleted on the PC disappears from the phone too.
   for(String parent=path;parent.contains("/");){
    parent=parent.substring(0,parent.lastIndexOf('/'));
-   DocumentFile folder=dirs.get(parent);
-   if(folder==null||folder.listFiles().length>0||!folder.delete())break;
+   Uri folder=dirs.get(parent);
+   if(folder==null)break;
+   try(Cursor rows=children(folder)){
+    if(!FolderSync.completeListing(rows)||rows.moveToFirst())break;
+   }
+   if(!delete(folder))break;
    dirs.remove(parent);
   }
  }
@@ -217,8 +300,8 @@ final class LanFolderSync {
   }
  }
 
- private String hash(DocumentFile document,OutputStream copy)throws Exception{
-  try(InputStream input=context.getContentResolver().openInputStream(document.getUri())){
+ private String hash(Uri document,OutputStream copy)throws Exception{
+  try(InputStream input=context.getContentResolver().openInputStream(document)){
    if(input==null)throw new IOException("Could not open a phone file.");
    return BackupRules.hash(input,copy);
   }
@@ -235,7 +318,7 @@ final class LanFolderSync {
   }finally{source.delete();}
  }
 
- private void download(DocumentFile folder,String path,String local,String remote,long size)throws Exception{
+ private void download(Uri folder,String path,String local,String remote,long size)throws Exception{
   BackupRules.requireFileSize(size);
   File source=File.createTempFile("lan-receive-",".tmp",context.getCacheDir());
   try{
@@ -243,32 +326,32 @@ final class LanFolderSync {
    String[] parts=path.split("/");
    String dirPath="";
    for(int i=0;i<parts.length-1;i++){
-    dirPath=dirPath.isEmpty()?parts[i]:dirPath+"/"+parts[i];
-    DocumentFile child=dirs.get(dirPath);
+    String name=parts[i];
+    dirPath=dirPath.isEmpty()?name:dirPath+"/"+name;
+    Uri child=child(folder,name,true);
     if(child==null){
-     child=folder.findFile(parts[i]);
-     if(child==null)child=folder.createDirectory(parts[i]);
-     if(child!=null&&child.isDirectory()&&parts[i].equals(child.getName()))dirs.put(dirPath,child);
+     Uri created=create(folder,Document.MIME_TYPE_DIR,name);
+     child=child(folder,name,true);
+     if(!created.equals(child))throw new LanPeer.Changed();
     }
-    if(child==null||!child.isDirectory()||!parts[i].equals(child.getName()))throw new LanPeer.Changed();
+    dirs.put(dirPath,child);
     folder=child;
    }
    publish(folder,path,parts[parts.length-1],source,local,remote);
   }finally{source.delete();}
  }
 
- private void publish(DocumentFile folder,String path,String name,File source,String local,String remote)throws Exception{
-  DocumentFile temporary=folder.createFile("application/octet-stream","sahl-sync-staging-"+UUID.randomUUID());
-  if(temporary==null)throw new IOException("Could not stage a phone file.");
-  DocumentFile prior=null;
+ private void publish(Uri folder,String path,String name,File source,String local,String remote)throws Exception{
+  Uri temporary=create(folder,"application/octet-stream","sahl-sync-staging-"+UUID.randomUUID());
+  Uri prior=null;
   boolean published=false;
   try{
-   try(InputStream input=new FileInputStream(source);OutputStream output=context.getContentResolver().openOutputStream(temporary.getUri(),"w")){
+   try(InputStream input=new FileInputStream(source);OutputStream output=context.getContentResolver().openOutputStream(temporary,"w")){
     if(output==null||!remote.equals(BackupRules.hash(input,output)))throw new LanPeer.Changed();
    }
    if(!remote.equals(hash(temporary,null)))throw new LanPeer.Changed();
-   DocumentFile current=folder.findFile(name);
-   if(current!=null&&(local.isEmpty()||!current.isFile()||!local.equals(hash(current,null))))throw new LanPeer.Changed();
+   Uri current=child(folder,name,false);
+   if(current!=null&&(local.isEmpty()||!local.equals(hash(current,null))))throw new LanPeer.Changed();
    if(current==null&&!local.isEmpty())throw new LanPeer.Changed();
    BackupCancellation.check();
    if(current!=null){
@@ -277,17 +360,23 @@ final class LanFolderSync {
       if(!local.equals(hash(current,out)))throw new LanPeer.Changed();
      }
     });
+    BackupCancellation.check();
     if(!local.equals(hash(current,null)))throw new LanPeer.Changed();
-    if(!current.renameTo("sahl-sync-previous-"+UUID.randomUUID()+"-"+name))throw new IOException("Could not save the previous phone copy.");
-    prior=current;
+    prior=DocumentsContract.renameDocument(context.getContentResolver(),current,"sahl-sync-previous-"+UUID.randomUUID()+"-"+name);
+    if(prior==null)throw new IOException("Could not save the previous phone copy.");
    }
-   if(!temporary.renameTo(name)||!name.equals(temporary.getName()))throw new IOException("Could not publish the downloaded file.");
+   Uri renamed=DocumentsContract.renameDocument(context.getContentResolver(),temporary,name);
+   if(renamed==null)throw new IOException("Could not publish the downloaded file.");
+   temporary=renamed;
+   if(!renamed.equals(child(folder,name,false)))throw new LanPeer.Changed();
    published=true;
-   if(prior!=null)prior.delete();
+   if(prior!=null)delete(prior);
   }finally{
    if(!published){
-    temporary.delete();
-    if(prior!=null&&folder.findFile(name)==null)prior.renameTo(name);
+    try{delete(temporary);}
+    finally{
+     if(prior!=null&&child(folder,name,false)==null)DocumentsContract.renameDocument(context.getContentResolver(),prior,name);
+    }
    }
   }
  }
