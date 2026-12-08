@@ -53,30 +53,20 @@ public class BackgroundSafetyTest {
   assertEquals(13,versions.list().get(0).savedAt);
   assertTrue(versions.list().stream().anyMatch(v->v.path.equals("other")));
  }
- private static final class RecoveryFile extends androidx.documentfile.provider.DocumentFile {
-  final String name;final long modified;boolean deleted;
-  RecoveryFile(String name,long modified){super(null);this.name=name;this.modified=modified;}
-  public android.net.Uri getUri(){return null;}
-  public String getName(){return name;}
-  public String getType(){return "application/octet-stream";}
-  public boolean isDirectory(){return false;}public boolean isFile(){return true;}public boolean isVirtual(){return false;}
-  public long lastModified(){return modified;}public long length(){return 1;}
-  public boolean canRead(){return true;}public boolean canWrite(){return true;}
-  public boolean delete(){deleted=true;return true;}public boolean exists(){return !deleted;}
-  public androidx.documentfile.provider.DocumentFile createFile(String mime,String name){throw new UnsupportedOperationException();}
-  public androidx.documentfile.provider.DocumentFile createDirectory(String name){throw new UnsupportedOperationException();}
-  public androidx.documentfile.provider.DocumentFile[] listFiles(){return new androidx.documentfile.provider.DocumentFile[0];}
-  public boolean renameTo(String name){return false;}
- }
- @Test public void prunesOldestRecoveryCopiesPerFileAndLeavesUserFiles(){
-  List<RecoveryFile> files=new ArrayList<>();
-  for(int i=0;i<13;i++)files.add(new RecoveryFile("sahl-sync-previous-"+UUID.randomUUID()+"-a.txt",i+1));
-  RecoveryFile other=new RecoveryFile("sahl-sync-previous-"+UUID.randomUUID()+"-b.txt",1);
-  RecoveryFile user=new RecoveryFile("sahl-sync-previous-my-notes",1);
-  files.add(other);files.add(user);
+ @Test public void prunesOldestRecoveryCopiesPerFileAndLeavesUserFiles()throws Exception{
+  File folder=Files.createTempDirectory("recovery-files").toFile();
+  List<androidx.documentfile.provider.DocumentFile> files=new ArrayList<>();
+  for(int i=0;i<13;i++){
+   File file=new File(folder,"sahl-sync-previous-"+UUID.randomUUID()+"-a.txt");
+   Files.write(file.toPath(),new byte[]{1});assertTrue(file.setLastModified((i+1)*1000));
+   files.add(androidx.documentfile.provider.DocumentFile.fromFile(file));
+  }
+  File other=new File(folder,"sahl-sync-previous-"+UUID.randomUUID()+"-b.txt");Files.write(other.toPath(),new byte[]{1});
+  File user=new File(folder,"sahl-sync-previous-my-notes");Files.write(user.toPath(),new byte[]{1});
+  files.add(androidx.documentfile.provider.DocumentFile.fromFile(other));files.add(androidx.documentfile.provider.DocumentFile.fromFile(user));
   FolderSync.maintainRecovery(files.toArray(new androidx.documentfile.provider.DocumentFile[0]));
-  assertTrue(files.get(0).deleted);assertTrue(files.get(2).deleted);assertFalse(files.get(3).deleted);
-  assertFalse(other.deleted);assertFalse(user.deleted);
+  assertFalse(files.get(0).exists());assertFalse(files.get(2).exists());assertTrue(files.get(3).exists());
+  assertTrue(other.exists());assertTrue(user.exists());
  }
  @Test public void appListInputIsBoundedBeforeJsonParsing()throws Exception{
   try{PhoneData.readAppListText(new ByteArrayInputStream(new byte[PhoneData.MAX_APP_LIST_BYTES+1]));fail();}
