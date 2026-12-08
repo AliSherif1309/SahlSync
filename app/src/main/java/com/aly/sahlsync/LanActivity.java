@@ -160,6 +160,8 @@ public final class LanActivity extends Activity {
    lastRun.setText(selected.lastCompleted==0?"":"Last completed sync: "+
     java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(selected.lastCompleted)));
    mode.setText("Direction: "+selectedMode().label);
+   int icon=selectedMode()==LanFolderSync.Mode.SEND_ONLY?R.drawable.ic_direction_forward:selectedMode()==LanFolderSync.Mode.RECEIVE_ONLY?R.drawable.ic_direction_backward:R.drawable.ic_direction_both;
+   mode.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,icon,0);
    options.setText(Tr.t(this,"Auto sync: ")+Tr.t(this,autoLabel(selected.autoMinutes))
     +(selected.autoMinutes>=1440&&selected.autoTime>=0?String.format(java.util.Locale.US," %02d:%02d",selected.autoTime/60,selected.autoTime%60):"")+" · "+Tr.t(this,selected.deletions?"Deletions sync":"Deletions off"));
    syncAll.setVisibility(all.size()>1?android.view.View.VISIBLE:android.view.View.GONE);
