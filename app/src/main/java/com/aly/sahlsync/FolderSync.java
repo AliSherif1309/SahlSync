@@ -43,7 +43,53 @@ final class FolderSync {
   return false;
  }
 
+ static final int RECOVERY_KEEP=10;
+ static final long TEMP_MAX_AGE=24L*60*60*1000;
+ private static final String UUID_PATTERN="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+ static String recoveryName(String name){
+  return name!=null&&name.matches(HISTORY_PREFIX+UUID_PATTERN+"-.+")?name.substring(HISTORY_PREFIX.length()+37):null;
+ }
+ static boolean staleStage(String name,long modified,long now){
+  return name!=null&&name.matches(TEMP_PREFIX+UUID_PATTERN)&&modified>0&&now-modified>TEMP_MAX_AGE;
+ }
+ static void cleanCache(File cache,String... prefixes){
+  File[] files=cache.listFiles();if(files==null)return;
+  long now=System.currentTimeMillis();
+  for(File file:files)for(String prefix:prefixes)
+   if(file.isFile()&&file.getName().startsWith(prefix)&&file.getName().endsWith(".tmp")&&file.lastModified()>0&&now-file.lastModified()>TEMP_MAX_AGE)file.delete();
+ }
+ // Only generated, UUID-qualified names are eligible. Never prune the sole recovery copy
+ // when an interrupted publication has left the original name absent.
+ static void maintainRecovery(Context context,Uri parent)throws IOException{
+  List<DocumentFile> files=new ArrayList<>();
+  Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(parent,DocumentsContract.getDocumentId(parent));
+  try(android.database.Cursor rows=context.getContentResolver().query(children,new String[]{Document.COLUMN_DOCUMENT_ID},null,null,null)){
+   if(!completeListing(rows))throw new IOException("Cannot list recovery files");
+   while(rows.moveToNext())files.add(DocumentFile.fromSingleUri(context,DocumentsContract.buildDocumentUriUsingTree(parent,rows.getString(0))));
+  }
+  maintainRecovery(files.toArray(new DocumentFile[0]));
+ }
+ static void maintainRecovery(DocumentFile[] children){
+  Map<String,List<DocumentFile>> groups=new HashMap<>();
+
+  Set<String> names=new HashSet<>();
+  for(DocumentFile file:children)if(file.getName()!=null)names.add(file.getName());
+  long now=System.currentTimeMillis();
+  for(DocumentFile file:children){
+   if(!file.isFile())continue;
+   String name=file.getName(),original=recoveryName(name);
+   if(staleStage(name,file.lastModified(),now)){file.delete();continue;}
+   if(original!=null)groups.computeIfAbsent(original,k->new ArrayList<>()).add(file);
+  }
+  for(Map.Entry<String,List<DocumentFile>> entry:groups.entrySet()){
+   List<DocumentFile> files=entry.getValue();
+   files.sort(Comparator.comparingLong(DocumentFile::lastModified).reversed().thenComparing(f->String.valueOf(f.getName())));
+   for(int i=RECOVERY_KEEP;i<files.size();i++)files.get(i).delete();
+  }
+ }
+
  void run(Uri tree)throws Exception{
+  cleanCache(context.getCacheDir(),"sync-phone-","sync-cloud-","sync-deleted-");
   if(direction!=SyncDirection.UPLOAD&&!writable(resolver,tree))
    throw new IOException("Allow write access to this phone folder in backup settings");
   DocumentFile root=DocumentFile.fromTreeUri(context,tree);
@@ -99,6 +145,7 @@ final class FolderSync {
 
  private void walk(Uri parent,String remoteFolderId,String path,int depth)throws Exception{
   if(depth>32){conflict(path,"Folder nesting is too deep; skipped.");return;}
+  if(writable(resolver,Uri.parse(pair.local)))maintainRecovery(context,parent);
   Map<String,Local> local=localChildren(parent);
   Map<String,CloudDrive.RemoteItem> cloud=new LinkedHashMap<>();
   for(CloudDrive.RemoteItem row:drive.children(remoteFolderId)){
@@ -444,7 +491,7 @@ final class FolderSync {
    String previous=null;
    Uri preserved=null;
    if(original!=null){
-    previous=HISTORY_PREFIX+UUID.randomUUID()+"-"+name.substring(0,Math.min(80,name.length()));
+    previous=HISTORY_PREFIX+UUID.randomUUID()+"-"+name;
     preserved=DocumentsContract.renameDocument(resolver,original.uri,previous);
     if(preserved==null)throw new LocalConflict("Phone storage cannot preserve the previous copy.");
    }
@@ -462,6 +509,7 @@ final class FolderSync {
     }
     throw error;
    }
+   maintainRecovery(context,parent);
    if(previous!=null)Store.history(context,pairId,path+": previous phone copy saved as "+previous+".");
    Local stored=localChildren(parent).get(key(name));
    remember(path,name,remote,hash,stored==null?0:stored.modified);

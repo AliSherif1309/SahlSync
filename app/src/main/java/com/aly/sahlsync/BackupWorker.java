@@ -237,11 +237,20 @@ public final class BackupWorker extends Worker {
   return "Check folder access, free storage and the "+BackupRules.MAX_FILE_MIB+" MiB file limit.";
  }
 
+ @Override public void onStopped(){
+  super.onStopped();
+  if(getStopReason()==WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT){
+   Context context=getApplicationContext();
+   Store.history(context,getInputData().getString("pair"),context.getString(R.string.backup_fgs_timeout));
+  }
+ }
+
  private String stopReasonLabel(){
   if(android.os.Build.VERSION.SDK_INT<31)return "interrupted";
   switch(getStopReason()){
    case WorkInfo.STOP_REASON_CANCELLED_BY_APP: return "cancelled";
    case WorkInfo.STOP_REASON_USER: return "stopped by user/system";
+   case WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT: return getApplicationContext().getString(R.string.backup_fgs_timeout);
    case WorkInfo.STOP_REASON_TIMEOUT: return "time limit";
    case WorkInfo.STOP_REASON_PREEMPT: return "preempted";
    case WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY: return "network changed";

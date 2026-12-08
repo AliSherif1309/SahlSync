@@ -26,6 +26,7 @@ final class BackupSchedule {
  }
 
  static void restore(Context context,JSONObject pair)throws Exception{
+  if(!pair.optBoolean("enabled",true))return;
   if(pair.optBoolean("daily")){
    BackupWorker.enqueue(context,pair,true);
    return;
@@ -36,7 +37,7 @@ final class BackupSchedule {
   int days=pair.optInt("scheduleDays");
   long due=interval>0?now+interval:days==0?pair.optLong("scheduleDate")
    :next(Instant.ofEpochMilli(now),ZoneId.systemDefault(),pair.getInt("scheduleHour"),pair.getInt("scheduleMinute"),days);
-  if(due>now)enqueue(context,pair,due).getResult().get();
+  enqueue(context,pair,Math.max(now,due)).getResult().get();
  }
 
  static Operation enqueue(Context context,JSONObject pair,long due){

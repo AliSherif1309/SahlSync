@@ -15,6 +15,8 @@ final class LanVersions {
   folder=new File(new File(context.getFilesDir(),"lan-versions"),pair);
  }
 
+ LanVersions(File folder){this.folder=folder;}
+
  interface Copy { void write(File destination)throws Exception; }
 
  void save(String path,String side,String hash,Copy copy)throws Exception{
@@ -31,11 +33,29 @@ final class LanVersions {
     out.write(info.toString().getBytes(StandardCharsets.UTF_8));
    }
    if(!staging.renameTo(record))throw new IOException("Could not save the previous version.");
+   prune();
   }finally{
    new File(staging,"info.json").delete();
    new File(staging,"content").delete();
    staging.delete();
   }
+ }
+
+ synchronized void prune()throws Exception{
+  if(!folder.isDirectory())return;
+  File[] records=folder.listFiles();
+  if(records!=null)for(File entry:records){
+   if(entry.getName().startsWith(".staging-")&&System.currentTimeMillis()-entry.lastModified()>FolderSync.TEMP_MAX_AGE)removeRecord(entry);
+  }
+  List<Version> versions=list();
+  Map<String,Integer> counts=new HashMap<>();int kept=0;
+  for(Version version:versions){
+   int count=counts.merge(version.path,1,Integer::sum);
+   if(count>FolderSync.RECOVERY_KEEP||kept>=500)removeRecord(new File(folder,version.id));else kept++;
+  }
+ }
+ private static void removeRecord(File record){
+  new File(record,"info.json").delete();new File(record,"content").delete();record.delete();
  }
 
  List<Version> list()throws Exception{

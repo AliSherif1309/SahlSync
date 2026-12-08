@@ -51,7 +51,9 @@ final class LanFolderSync {
  }
 
  String run(Uri uri)throws Exception{
+  FolderSync.cleanCache(context.getCacheDir(),"lan-send-","lan-receive-");
   versions=new LanVersions(context,archiveKey,uri.toString());
+  versions.prune();
   priorState=Store.lanState(context,archiveKey);
   DocumentFile folder=DocumentFile.fromTreeUri(context,uri);
   if(folder==null||!folder.isDirectory()||!folder.canRead()||(mode!=Mode.SEND_ONLY&&!FolderSync.writable(context.getContentResolver(),uri)))
@@ -190,6 +192,7 @@ final class LanFolderSync {
 
  private void scan(Uri folder,String prefix,int depth)throws Exception{
   if(depth>=32){skip(prefix.substring(0,prefix.length()-1));return;}
+  if(mode!=Mode.SEND_ONLY)FolderSync.maintainRecovery(context,folder);
   try(Cursor rows=children(folder)){
    if(!FolderSync.completeListing(rows)){skip(folderPath(prefix));return;}
    while(rows.moveToNext()){
@@ -229,6 +232,7 @@ final class LanFolderSync {
  private static String folderPath(String prefix){return prefix.isEmpty()?prefix:prefix.substring(0,prefix.length()-1);}
 
  private Uri child(Uri folder,String name,boolean directory)throws Exception{
+  if(mode!=Mode.SEND_ONLY)FolderSync.maintainRecovery(context,folder);
   try(Cursor rows=children(folder)){
    if(!FolderSync.completeListing(rows))throw new IOException("Could not read the complete phone folder.");
    Uri result=null;
@@ -273,7 +277,8 @@ final class LanFolderSync {
    parent=parent.substring(0,parent.lastIndexOf('/'));
    Uri folder=dirs.get(parent);
    if(folder==null)break;
-   try(Cursor rows=children(folder)){
+   if(mode!=Mode.SEND_ONLY)FolderSync.maintainRecovery(context,folder);
+  try(Cursor rows=children(folder)){
     if(!FolderSync.completeListing(rows)||rows.moveToFirst())break;
    }
    if(!delete(folder))break;

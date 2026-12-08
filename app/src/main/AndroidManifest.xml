@@ -2,6 +2,7 @@
     <!-- Sahl Union: shared with every Sahl app signed with the same key -->
     <permission android:name="com.sahl.permission.UNION" android:label="Sahl apps" android:protectionLevel="signature" />
     <uses-permission android:name="com.sahl.permission.UNION" />
+ <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
  <uses-permission android:name="android.permission.INTERNET" />
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -20,6 +21,12 @@
   <activity android:name=".SahlCore$CrashActivity" android:exported="false" />
   <receiver android:name=".FolderChangedReceiver" android:exported="true" android:permission="com.sahl.permission.UNION">
    <intent-filter><action android:name="com.sahl.sync.ACTION_FOLDER_CHANGED" /></intent-filter>
+  </receiver>
+  <receiver android:name=".BootRecoveryReceiver" android:exported="false">
+   <intent-filter>
+    <action android:name="android.intent.action.BOOT_COMPLETED" />
+    <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+   </intent-filter>
   </receiver>
   <receiver android:name=".UpdateCheckReceiver" android:exported="false" />
   <service android:name="androidx.work.impl.foreground.SystemForegroundService"
