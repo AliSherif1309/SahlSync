@@ -54,6 +54,7 @@ public final class LanActivity extends Activity {
  private Button pair,pick,sync,mode,history,selectPair,addPair,syncAll;
  private String pendingVersion,pendingExportPair,pendingFolderPair;
  private ScrollView pageScroll;
+ private String activeDialog;
 
  @Override protected void onCreate(Bundle saved){
   super.onCreate(saved);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
@@ -61,6 +62,7 @@ public final class LanActivity extends Activity {
    pendingVersion=saved.getString("pendingVersion");
    pendingExportPair=saved.getString("pendingExportPair");
    pendingFolderPair=saved.getString("pendingFolderPair");
+   activeDialog=saved.getString("activeDialog");
   }
   pairs=new LanPairs(getSharedPreferences("lan-sync",MODE_PRIVATE));
   ScrollView scroll=new ScrollView(this);pageScroll=scroll;
@@ -133,6 +135,7 @@ public final class LanActivity extends Activity {
   stop.setVisibility(android.view.View.GONE);
   content.addView(stop);
   refresh();
+  if(saved!=null&&activeDialog!=null){String reopen=activeDialog;activeDialog=null;scroll.post(()->{if("pairs".equals(reopen))choosePair();else if("mode".equals(reopen))chooseMode();});}
  }
 
  @Override protected void onResume(){super.onResume();if(progress!=null){refresh();ticker.removeCallbacks(tick);ticker.post(tick);}}
@@ -235,11 +238,13 @@ public final class LanActivity extends Activity {
    List<LanPairs.Pair> all=pairs.list();
    String[] names=new String[all.size()];
    for(int i=0;i<names.length;i++)names[i]=all.get(i).name;
-   Tr.builder(this).setTitle("Folder pairs").setItems(names,(dialog,index)->{
+   activeDialog="pairs";
+   SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle("Folder pairs").setItems(names,(selectedDialog,index)->{
     pairs.select(all.get(index).id);
     refresh();
-   }).setNegativeButton("Close",null).show();
-  }catch(Exception error){progress.setText("Could not open folder pairs.");}
+   }).setNegativeButton("Close",null).create();
+   dialog.setOnDismissListener(d->activeDialog=null);dialog.show();
+  }catch(Exception error){activeDialog=null;progress.setText("Could not open folder pairs.");}
  }
 
  private void addPair(){
@@ -381,6 +386,7 @@ public final class LanActivity extends Activity {
  @Override protected void onSaveInstanceState(Bundle out){
   super.onSaveInstanceState(out);
   if(pageScroll!=null)out.putInt("scrollPosition",pageScroll.getScrollY());
+  out.putString("activeDialog",activeDialog);
   out.putString("pendingVersion",pendingVersion);
   out.putString("pendingExportPair",pendingExportPair);
   out.putString("pendingFolderPair",pendingFolderPair);
@@ -395,7 +401,8 @@ public final class LanActivity extends Activity {
   LanFolderSync.Mode[] modes=LanFolderSync.Mode.values();
   String[] labels=new String[modes.length];
   for(int i=0;i<modes.length;i++)labels[i]=modes[i].label;
-  Tr.builder(this).setTitle("Sync mode")
+  activeDialog="mode";
+  SahlTheme.SahlDialog modeDialog=Tr.builder(this).setTitle("Sync mode")
    .setSingleChoiceItems(labels,selectedMode().ordinal(),(dialog,index)->{
     try{
      target.mode=modes[index].name();
@@ -403,7 +410,8 @@ public final class LanActivity extends Activity {
      dialog.dismiss();
      refresh();
     }catch(Exception error){progress.setText("Could not save the sync mode.");}
-   }).setNegativeButton("Cancel",null).show();
+   }).setNegativeButton("Cancel",null).create();
+  modeDialog.setOnDismissListener(d->activeDialog=null);modeDialog.show();
  }
 
  private String archiveKey(LanPairs.Pair item,LanPeer peer){return LanRunner.archiveKey(item,peer);}
