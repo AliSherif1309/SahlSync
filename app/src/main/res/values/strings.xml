@@ -120,4 +120,19 @@
  <string name="ui_fecf6907102b">Keep running</string>
  <string name="ui_fedd4b8cf84a">Pin a shortcut to Sahl Sync</string>
  <string name="ui_ff8c768c4866">Open messages &amp; apps backup</string>
+ <string-array name="schedule_modes">
+  <item>Manual only</item>
+  <item>Once on a date</item>
+  <item>Every day</item>
+  <item>Selected weekdays</item>
+  <item>Every hour</item>
+  <item>Every 6 hours</item>
+  <item>Every 15 minutes</item>
+ </string-array>
+ <string name="schedule_date">Date: %1$s</string>
+ <string name="schedule_time">Time: %1$s</string>
+ <string name="schedule_label">Backup schedule</string>
+ <string name="schedule_android_delay">Android may start the backup after the selected time, depending on battery and network conditions.</string>
+ <string name="schedule_select_day">Select at least one weekday.</string>
+ <string name="schedule_future">Pick a future date and time for the one-time backup.</string>
 </resources>

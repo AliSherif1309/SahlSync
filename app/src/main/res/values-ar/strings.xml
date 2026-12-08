@@ -120,4 +120,19 @@
  <string name="ui_fecf6907102b">استمرار</string>
  <string name="ui_fedd4b8cf84a">تثبيت اختصار</string>
  <string name="ui_ff8c768c4866">فتح نسخ الرسائل والتطبيقات</string>
+ <string-array name="schedule_modes">
+  <item>يدوي فقط</item>
+  <item>مرة واحدة في تاريخ</item>
+  <item>كل يوم</item>
+  <item>أيام محددة</item>
+  <item>كل ساعة</item>
+  <item>كل 6 ساعات</item>
+  <item>كل 15 دقيقة</item>
+ </string-array>
+ <string name="schedule_date">التاريخ: %1$s</string>
+ <string name="schedule_time">الوقت: %1$s</string>
+ <string name="schedule_label">جدول المزامنة</string>
+ <string name="schedule_android_delay">قد يبدأ أندرويد المزامنة بعد الوقت المحدد حسب البطارية والشبكة.</string>
+ <string name="schedule_select_day">اختر يومًا واحدًا على الأقل.</string>
+ <string name="schedule_future">اختر تاريخًا ووقتًا في المستقبل.</string>
 </resources>

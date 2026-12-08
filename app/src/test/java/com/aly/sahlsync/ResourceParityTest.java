@@ -27,12 +27,12 @@ public final class ResourceParityTest {
   for(int i=0;i<nodes.getLength();i++){
    Node node=nodes.item(i);if(!(node instanceof Element))continue;
    Element element=(Element)node;String type=element.getTagName();
-   if(!type.equals("string")&&!type.equals("plurals"))continue;
+   if(!type.equals("string")&&!type.equals("plurals")&&!type.equals("string-array"))continue;
    String key=type+":"+element.getAttribute("name");
    Map<String,String> forms=new TreeMap<>();
    if(type.equals("string"))forms.put("value",element.getTextContent());
    else{NodeList items=element.getElementsByTagName("item");for(int j=0;j<items.getLength();j++){
-    Element item=(Element)items.item(j);forms.put(item.getAttribute("quantity"),item.getTextContent());
+    Element item=(Element)items.item(j);forms.put(type.equals("string-array")?String.valueOf(j):item.getAttribute("quantity"),item.getTextContent());
    }}
    assertTrue("Duplicate resource: "+key,resources.put(key,forms)==null);
   }
@@ -50,6 +50,11 @@ public final class ResourceParityTest {
   for(String key:english.keySet()){
    Map<String,String> en=english.get(key),ar=arabic.get(key);
    assertTrue(key+" must have an other plural",!key.startsWith("plurals:")||(en.containsKey("other")&&ar.containsKey("other")));
+   if(key.startsWith("string-array:")){
+    assertEquals(key+" item count",en.size(),ar.size());
+    for(String index:en.keySet())assertEquals(key+" item "+index,placeholders(en.get(index)),placeholders(ar.get(index)));
+    continue;
+   }
    TreeSet<String> expected=placeholders(en.values().iterator().next());
    for(String value:en.values())assertEquals(key,expected,placeholders(value));
    for(String value:ar.values())assertEquals(key,expected,placeholders(value));
