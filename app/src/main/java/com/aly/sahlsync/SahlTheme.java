@@ -106,6 +106,13 @@ final class SahlTheme {
   view.requestApplyInsets();
  }
  /** Platform dialog with the shared Sahl palette and font. */
+ static final class BoundedScrollView extends ScrollView {
+  BoundedScrollView(Context c){super(c);}
+  @Override protected void onMeasure(int width,int height){
+   int max=Math.round(getResources().getDisplayMetrics().heightPixels*0.48f);
+   super.onMeasure(width,android.view.View.MeasureSpec.makeMeasureSpec(max,android.view.View.MeasureSpec.AT_MOST));
+  }
+ }
  static final class SahlDialog extends android.app.Dialog {
   private final java.util.Map<Integer,Button> buttons=new java.util.HashMap<>();
   SahlDialog(Context c){super(c);}
@@ -145,7 +152,7 @@ final class SahlTheme {
    LinearLayout panel=new LinearLayout(c);panel.setOrientation(LinearLayout.VERTICAL);panel.setBackground(rounded(c,PANEL));
    int pad=dp(c,20);panel.setPadding(pad,pad,pad,pad);
    if(title!=null)panel.addView(label(c,title.toString(),21,TEXT));
-   ScrollView scroller=new ScrollView(c);scroller.setFillViewport(false);
+   ScrollView scroller=new BoundedScrollView(c);scroller.setFillViewport(false);
    LinearLayout body=new LinearLayout(c);body.setOrientation(LinearLayout.VERTICAL);
    if(message!=null)body.addView(label(c,message.toString(),15,TEXT));
    if(custom!=null)body.addView(custom);
@@ -159,7 +166,7 @@ final class SahlTheme {
      else{Button row=secondary(c,items[i].toString(),()->{if(itemClick!=null)itemClick.onClick(dialog,index);dialog.dismiss();});body.addView(row);}
     }
    }
-   scroller.addView(body);panel.addView(scroller,new LinearLayout.LayoutParams(-1,Math.round(c.getResources().getDisplayMetrics().heightPixels*0.48f)));
+   scroller.addView(body);panel.addView(scroller,new LinearLayout.LayoutParams(-1,-2));
    LinearLayout actions=new LinearLayout(c);actions.setOrientation(LinearLayout.VERTICAL);
    action(dialog,actions,android.content.DialogInterface.BUTTON_POSITIVE,positive,positiveClick);
    action(dialog,actions,android.content.DialogInterface.BUTTON_NEGATIVE,negative,negativeClick);

@@ -26,7 +26,7 @@ public final class PhoneDataActivity extends Activity {
  private Button backup,stop,nextApp;
  private ProgressBar bar;
  private Uri pendingRestore;
- private boolean restoreMessages,restoreCalls,restoreDialogOpen;
+ private boolean restoreMessages,restoreCalls,restoreDialogOpen,smsDialogOpen;
  private final Deque<PhoneData.App> missing=new ArrayDeque<>();
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private androidx.lifecycle.LiveData<List<WorkInfo>> watched;
@@ -38,7 +38,7 @@ public final class PhoneDataActivity extends Activity {
   super.onCreate(state);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
   prefs=PhoneDataWorker.prefs(this);
   if(state!=null){
-   pendingRestore=state.getParcelable("pendingRestore");restoreMessages=state.getBoolean("restoreMessages");restoreCalls=state.getBoolean("restoreCalls");restoreDialogOpen=state.getBoolean("restoreDialogOpen");
+   pendingRestore=state.getParcelable("pendingRestore");restoreMessages=state.getBoolean("restoreMessages");restoreCalls=state.getBoolean("restoreCalls");restoreDialogOpen=state.getBoolean("restoreDialogOpen");smsDialogOpen=state.getBoolean("smsDialogOpen");
    ArrayList<String> packages=state.getStringArrayList("missingPackages");
    if(packages!=null)for(String name:packages)missing.add(new PhoneData.App("",name,"","",false));
   }
@@ -98,10 +98,11 @@ public final class PhoneDataActivity extends Activity {
   });
   refresh();
   if(restoreDialogOpen&&pendingRestore!=null)showRestoreOptions();
+  else if(smsDialogOpen&&pendingRestore!=null)beginRestore();
  }
 
  @Override protected void onSaveInstanceState(Bundle out){
-  super.onSaveInstanceState(out);out.putParcelable("pendingRestore",pendingRestore);out.putBoolean("restoreMessages",restoreMessages);out.putBoolean("restoreCalls",restoreCalls);out.putBoolean("restoreDialogOpen",restoreDialogOpen);
+  super.onSaveInstanceState(out);out.putParcelable("pendingRestore",pendingRestore);out.putBoolean("restoreMessages",restoreMessages);out.putBoolean("restoreCalls",restoreCalls);out.putBoolean("restoreDialogOpen",restoreDialogOpen);out.putBoolean("smsDialogOpen",smsDialogOpen);
   ArrayList<String> packages=new ArrayList<>();for(PhoneData.App app:missing)packages.add(app.packageName);out.putStringArrayList("missingPackages",packages);
  }
  @Override protected void onDestroy(){if(watched!=null&&watcher!=null)watched.removeObserver(watcher);worker.shutdownNow();super.onDestroy();}
@@ -192,7 +193,8 @@ public final class PhoneDataActivity extends Activity {
 
  private void beginRestore(){
   if(restoreMessages&&!isDefaultSms()){
-   Tr.builder(this).setTitle("One step from Android")
+   smsDialogOpen=true;
+   SahlTheme.SahlDialog smsDialog=Tr.builder(this).setTitle("One step from Android")
     .setMessage("Android lets only the default SMS app restore messages. Sahl Sync will become the SMS app for the restore; afterwards it takes you to switch back to your messages app. SMS that arrive meanwhile are kept.")
     .setNegativeButton("Cancel",null).setPositiveButton("Continue",(d,w)->{
      prefs.edit().putString("previousSms",Telephony.Sms.getDefaultSmsPackage(this)).apply();
@@ -202,10 +204,11 @@ public final class PhoneDataActivity extends Activity {
      }else{
       startActivityForResult(new Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME,getPackageName()),ROLE);
      }
-    }).show();
+    }).create();
+   smsDialog.setOnDismissListener(d->smsDialogOpen=false);smsDialog.show();
    return;
   }
-  runRestore();
+  smsDialogOpen=false;runRestore();
  }
 
  private void runRestore(){
