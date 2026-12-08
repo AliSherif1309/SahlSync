@@ -191,7 +191,7 @@ final class LanFolderSync {
  private void scan(Uri folder,String prefix,int depth)throws Exception{
   if(depth>=32){skip(prefix.substring(0,prefix.length()-1));return;}
   try(Cursor rows=children(folder)){
-   if(rows==null){skip(folderPath(prefix));return;}
+   if(!FolderSync.completeListing(rows)){skip(folderPath(prefix));return;}
    while(rows.moveToNext()){
     BackupCancellation.check();
     if(++visited>MAX_ITEMS)throw new IOException("Phone folder has more than 100,000 items.");
@@ -230,7 +230,7 @@ final class LanFolderSync {
 
  private Uri child(Uri folder,String name,boolean directory)throws Exception{
   try(Cursor rows=children(folder)){
-   if(rows==null)throw new IOException("Could not read the phone folder.");
+   if(!FolderSync.completeListing(rows))throw new IOException("Could not read the complete phone folder.");
    Uri result=null;
    while(rows.moveToNext()){
     if(!name.equalsIgnoreCase(rows.getString(1)))continue;
@@ -274,7 +274,7 @@ final class LanFolderSync {
    Uri folder=dirs.get(parent);
    if(folder==null)break;
    try(Cursor rows=children(folder)){
-    if(rows==null||rows.moveToFirst())break;
+    if(!FolderSync.completeListing(rows)||rows.moveToFirst())break;
    }
    if(!delete(folder))break;
    dirs.remove(parent);

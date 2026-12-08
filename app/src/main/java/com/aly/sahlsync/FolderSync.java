@@ -62,12 +62,18 @@ final class FolderSync {
   boolean directory(){return Document.MIME_TYPE_DIR.equals(mime);}
  }
 
+ static boolean completeListing(android.database.Cursor rows){
+  if(rows==null)return false;
+  android.os.Bundle extras=rows.getExtras();
+  return extras==null||(!extras.getBoolean(DocumentsContract.EXTRA_LOADING)&&!extras.containsKey(DocumentsContract.EXTRA_ERROR));
+ }
+
  private Map<String,Local> localChildren(Uri parent)throws IOException{
   Map<String,Local> result=new LinkedHashMap<>();
   Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(parent,DocumentsContract.getDocumentId(parent));
   String[] columns={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_LAST_MODIFIED,Document.COLUMN_SIZE};
   try(android.database.Cursor rows=resolver.query(children,columns,null,null,null)){
-   if(rows==null)throw new IOException("Cannot list phone folder");
+   if(!completeListing(rows))throw new IOException("Cannot list phone folder");
    while(rows.moveToNext()){
     BackupCancellation.check();
     String name=rows.getString(1);

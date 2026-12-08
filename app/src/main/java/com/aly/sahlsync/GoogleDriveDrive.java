@@ -122,11 +122,12 @@ final class GoogleDriveDrive implements CloudDrive {
   do{
    if(++pages>500)throw new IOException("Too many items in folder");
    StringBuilder url=new StringBuilder(API).append("/files?q=").append(Uri.encode(q))
-    .append("&fields=").append(Uri.encode("nextPageToken,files("+FIELDS+")"))
+    .append("&fields=").append(Uri.encode("nextPageToken,incompleteSearch,files("+FIELDS+")"))
     .append("&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true");
    if(pageToken!=null)url.append("&pageToken=").append(Uri.encode(pageToken));
    String finalUrl=url.toString();
    JSONObject page=authorized(token->sendJson("GET",finalUrl,null,token));
+   if(page.optBoolean("incompleteSearch"))throw new IOException("Google Drive returned an incomplete folder listing");
    JSONArray files=page.optJSONArray("files");
    if(files!=null)for(int i=0;i<files.length();i++)result.add(toRemoteItem(files.getJSONObject(i)));
    pageToken=page.optString("nextPageToken","");
