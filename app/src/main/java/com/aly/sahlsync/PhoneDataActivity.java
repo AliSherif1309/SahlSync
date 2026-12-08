@@ -35,8 +35,13 @@ public final class PhoneDataActivity extends Activity {
  static boolean granted(Context c,String permission){return c.checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;}
 
  @Override protected void onCreate(Bundle state){
-  super.onCreate(state);
+  super.onCreate(state);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
   prefs=PhoneDataWorker.prefs(this);
+  if(state!=null){
+   pendingRestore=state.getParcelable("pendingRestore");restoreMessages=state.getBoolean("restoreMessages");restoreCalls=state.getBoolean("restoreCalls");
+   ArrayList<String> packages=state.getStringArrayList("missingPackages");
+   if(packages!=null)for(String name:packages)missing.add(new PhoneData.App("",name,"","",false));
+  }
   if(Intent.ACTION_SENDTO.equals(getIntent().getAction())||Intent.ACTION_SEND.equals(getIntent().getAction())){
    showSwitchBack();
    return;
@@ -45,7 +50,8 @@ public final class PhoneDataActivity extends Activity {
   int pad=SahlTheme.dp(this,20);content.setPadding(pad,pad,pad,pad);
   ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(SahlTheme.TOP);scroll.addView(content);
   setContentView(scroll);
-  SahlTheme.applySafeInsets(scroll,false);
+  SahlTheme.applySafeInsets(scroll,true);
+  SahlTheme.applySystemBarAppearance(this);
 
   content.addView(SahlTheme.label(this,"Messages & apps",26,SahlTheme.TEXT));
   content.addView(SahlTheme.label(this,"Back up your SMS, MMS, call log and app list. Choose a folder that Sahl Sync already syncs, so backups reach OneDrive or your PC automatically.",14,SahlTheme.MUTED));
@@ -83,6 +89,7 @@ public final class PhoneDataActivity extends Activity {
   restore.addView(SahlTheme.secondary(this,"Restore messages & calls",()->pick(RESTORE_FILE,"application/zip")));
   restore.addView(SahlTheme.secondary(this,"Reinstall apps from a list",()->pick(APPS_FILE,"application/json")));
   nextApp=SahlTheme.button(this,"",this::openNextApp);nextApp.setVisibility(View.GONE);restore.addView(nextApp);
+  if(!missing.isEmpty()){nextApp.setText(Tr.t(this,"Next app")+" ("+missing.size()+")");nextApp.setVisibility(View.VISIBLE);}
 
   (watched=WorkManager.getInstance(getApplicationContext()).getWorkInfosForUniqueWorkLiveData(PhoneDataWorker.NOW)).observeForever(watcher=infos->{
    boolean running=false;String label=null;
@@ -92,6 +99,10 @@ public final class PhoneDataActivity extends Activity {
   refresh();
  }
 
+ @Override protected void onSaveInstanceState(Bundle out){
+  super.onSaveInstanceState(out);out.putParcelable("pendingRestore",pendingRestore);out.putBoolean("restoreMessages",restoreMessages);out.putBoolean("restoreCalls",restoreCalls);
+  ArrayList<String> packages=new ArrayList<>();for(PhoneData.App app:missing)packages.add(app.packageName);out.putStringArrayList("missingPackages",packages);
+ }
  @Override protected void onDestroy(){if(watched!=null&&watcher!=null)watched.removeObserver(watcher);worker.shutdownNow();super.onDestroy();}
  @Override protected void onResume(){super.onResume();if(prefs!=null&&folderLabel!=null)refresh();}
 

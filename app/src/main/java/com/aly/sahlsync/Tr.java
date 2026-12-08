@@ -1,8 +1,6 @@
 package com.aly.sahlsync;
 
-import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
@@ -86,7 +84,7 @@ final class Tr {
    "Pair with your PC","الربط مع الكمبيوتر","Pairing code from your PC","رمز الربط من الكمبيوتر","Choose phone folder","اختيار مجلد الهاتف",
    "No phone folder selected","لم يتم اختيار مجلد","Sync all folders","مزامنة كل المجلدات","Auto sync & options","المزامنة التلقائية والخيارات",
    "Options","الخيارات","Auto sync (on Wi-Fi, in the background)","المزامنة التلقائية (على Wi-Fi في الخلفية)","Auto sync only while charging","المزامنة التلقائية أثناء الشحن فقط",
-   "Off","متوقفة","Phone → PC","الهاتف ← الكمبيوتر","PC → Phone","الكمبيوتر ← الهاتف",
+   "Off","متوقفة","Phone to PC","من الهاتف إلى الكمبيوتر","PC to phone","من الكمبيوتر إلى الهاتف",
    "Scan the QR shown in Sahl Sync on your PC","امسح رمز QR الظاهر في سهل للمزامنة على الكمبيوتر",
    "Looking for your PC on Wi-Fi…","جارٍ البحث عن الكمبيوتر على الشبكة…","Checking phone files…","جارٍ فحص ملفات الهاتف…","Checking PC files…","جارٍ فحص ملفات الكمبيوتر…",
    "Language","اللغة","An automatic sync is already running. Its progress is shown below.","توجد مزامنة تلقائية تعمل الآن. يظهر تقدّمها بالأسفل.","daily","يوميًا","Deletions sync","مزامنة الحذف","Deletions off","الحذف متوقف","every 15 min","كل 15 دقيقة","every 1 h","كل ساعة","every 6 h","كل 6 ساعات","Messages & apps backup","نسخ الرسائل والتطبيقات","Messages & apps","الرسائل والتطبيقات",
@@ -160,29 +158,5 @@ final class Tr {
   }
  }
 
- /** AlertDialog.Builder that translates its texts and styles the dialog when shown. */
- static AlertDialog.Builder builder(Context c){
-  return new AlertDialog.Builder(c){
-   @Override public AlertDialog.Builder setTitle(CharSequence title){return super.setTitle(t(c,title));}
-   @Override public AlertDialog.Builder setMessage(CharSequence message){return super.setMessage(t(c,message));}
-   @Override public AlertDialog.Builder setPositiveButton(CharSequence text,DialogInterface.OnClickListener l){return super.setPositiveButton(t(c,text),l);}
-   @Override public AlertDialog.Builder setNegativeButton(CharSequence text,DialogInterface.OnClickListener l){return super.setNegativeButton(t(c,text),l);}
-   @Override public AlertDialog.Builder setNeutralButton(CharSequence text,DialogInterface.OnClickListener l){return super.setNeutralButton(t(c,text),l);}
-   @Override public AlertDialog.Builder setItems(CharSequence[] items,DialogInterface.OnClickListener l){
-    CharSequence[] copy=new CharSequence[items.length];for(int i=0;i<items.length;i++)copy[i]=t(c,items[i]);
-    return super.setItems(copy,l);
-   }
-   @Override public AlertDialog create(){
-    AlertDialog dialog=super.create();
-    if(dialog.getWindow()!=null){
-     View decor=dialog.getWindow().getDecorView();
-     decor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
-      @Override public void onViewAttachedToWindow(View v){tree(c,v);}
-      @Override public void onViewDetachedFromWindow(View v){}
-     });
-    }
-    return dialog;
-   }
-  };
- }
+ static SahlTheme.DialogBuilder builder(Context c){return new SahlTheme.DialogBuilder(c);}
 }

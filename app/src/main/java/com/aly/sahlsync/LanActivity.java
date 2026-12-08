@@ -1,8 +1,8 @@
 package com.aly.sahlsync;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.DialogInterface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.WindowManager;
@@ -53,16 +53,17 @@ public final class LanActivity extends Activity {
  private TextView connection,folder,progress,lastRun;
  private Button pair,pick,sync,mode,history,selectPair,addPair,syncAll;
  private String pendingVersion,pendingExportPair,pendingFolderPair;
+ private ScrollView pageScroll;
 
  @Override protected void onCreate(Bundle saved){
-  super.onCreate(saved);
+  super.onCreate(saved);if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
   if(saved!=null){
    pendingVersion=saved.getString("pendingVersion");
    pendingExportPair=saved.getString("pendingExportPair");
    pendingFolderPair=saved.getString("pendingFolderPair");
   }
   pairs=new LanPairs(getSharedPreferences("lan-sync",MODE_PRIVATE));
-  ScrollView scroll=new ScrollView(this);
+  ScrollView scroll=new ScrollView(this);pageScroll=scroll;
   LinearLayout content=new LinearLayout(this);
   content.setOrientation(LinearLayout.VERTICAL);
   int padding=SahlTheme.dp(this,20);
@@ -70,6 +71,8 @@ public final class LanActivity extends Activity {
   scroll.addView(content);
   setContentView(scroll);
   SahlTheme.applySafeInsets(scroll,true);
+  SahlTheme.applySystemBarAppearance(this);
+  if(saved!=null){int position=saved.getInt("scrollPosition");scroll.post(()->scroll.scrollTo(0,position));}
   content.addView(SahlTheme.label(this,"Sync with my PC",26,SahlTheme.TEXT));
   selectPair=SahlTheme.secondary(this,"",this::choosePair);
   content.addView(selectPair);
@@ -277,13 +280,13 @@ public final class LanActivity extends Activity {
   input.setSingleLine(true);
   input.setHint("Pairing code from your PC");
   input.setText(value);
-  AlertDialog dialog=Tr.builder(this).setTitle("Pair with your PC").setView(input)
+  SahlTheme.SahlDialog dialog=Tr.builder(this).setTitle("Pair with your PC").setView(input)
    .setPositiveButton("Save",null).setNegativeButton("Cancel",null).create();
-  dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
+  dialog.setOnShowListener(ignored->dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(view->{
    String code=input.getText().toString().trim();
    try{
     LanPeer peer=new LanPeer(code);
-    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+    dialog.getButton(DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     setControls(false);
     executor.execute(()->{
      boolean verified;
@@ -295,7 +298,7 @@ public final class LanActivity extends Activity {
       if(!dialog.isShowing())return;
       if(!ready){
        input.setError("Could not verify the PC. Check Wi-Fi and the pairing code.");
-       dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+       dialog.getButton(DialogInterface.BUTTON_POSITIVE).setEnabled(true);
        return;
       }
       try{
@@ -377,6 +380,7 @@ public final class LanActivity extends Activity {
 
  @Override protected void onSaveInstanceState(Bundle out){
   super.onSaveInstanceState(out);
+  if(pageScroll!=null)out.putInt("scrollPosition",pageScroll.getScrollY());
   out.putString("pendingVersion",pendingVersion);
   out.putString("pendingExportPair",pendingExportPair);
   out.putString("pendingFolderPair",pendingFolderPair);
@@ -415,7 +419,7 @@ public final class LanActivity extends Activity {
     List<LanVersions.Version> versions=versions(target).list();
     runOnUiThread(()->{
      if(isDestroyed())return;
-     AlertDialog.Builder dialog=Tr.builder(this).setTitle("Version history");
+     SahlTheme.DialogBuilder dialog=Tr.builder(this).setTitle("Version history");
      if(versions.isEmpty())dialog.setMessage("No older versions saved for this folder.");
      else{
       String[] labels=new String[versions.size()];

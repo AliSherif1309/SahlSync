@@ -43,9 +43,9 @@ public final class SahlCore {
   public static final class CrashActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
       super.onCreate(b);
+      if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
       final String log = getIntent().getStringExtra("log") != null ? getIntent().getStringExtra("log") : "No report";
       LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(40, 24, 40, 40);
-      SahlTheme.applySafeInsets(box, false);
       TextView title = new TextView(this); title.setText("Sahl crash report"); title.setTextSize(22f); box.addView(title);
       Button copy = new Button(this); copy.setText("Copy report");
       copy.setOnClickListener(v -> {
@@ -56,6 +56,8 @@ public final class SahlCore {
       ScrollView sv = new ScrollView(this); TextView tv = new TextView(this); tv.setText(log); tv.setTextSize(11f); tv.setTextIsSelectable(true);
       sv.addView(tv); box.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
       setContentView(box);
+      SahlTheme.applySafeInsets(box, false);
+      SahlTheme.applySystemBarAppearance(this);
     }
   }
 }
