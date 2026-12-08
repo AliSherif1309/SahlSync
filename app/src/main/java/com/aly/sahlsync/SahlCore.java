@@ -41,16 +41,24 @@ public final class SahlCore {
 
   /** Plain crash-report screen. */
   public static final class CrashActivity extends Activity {
+    private String safeText(int id,String fallback) {
+      try {
+        android.content.res.Configuration config = new android.content.res.Configuration(getResources().getConfiguration());
+        String language=Tr.language(this);
+        if (!"auto".equals(language)) config.setLocale(java.util.Locale.forLanguageTag(language));
+        return createConfigurationContext(config).getString(id);
+      } catch (Exception ignored) { return fallback; }
+    }
     @Override protected void onCreate(Bundle b) {
       super.onCreate(b);
       if(android.os.Build.VERSION.SDK_INT>=33)Api33Back.register(this);
-      final String log = getIntent().getStringExtra("log") != null ? getIntent().getStringExtra("log") : "No report";
+      final String log = getIntent().getStringExtra("log") != null ? getIntent().getStringExtra("log") : safeText(R.string.crash_no_report,"No report");
       LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(40, 24, 40, 40);
-      TextView title = new TextView(this); title.setText("Sahl crash report"); title.setTextSize(22f); box.addView(title);
-      Button copy = new Button(this); copy.setText("Copy report");
+      TextView title = new TextView(this); title.setText(safeText(R.string.crash_title,"Sahl crash report")); title.setTextSize(22f); box.addView(title);
+      Button copy = new Button(this); copy.setText(safeText(R.string.crash_copy,"Copy report"));
       copy.setOnClickListener(v -> {
         ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("crash", log));
-        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, safeText(R.string.crash_copied,"Copied"), Toast.LENGTH_SHORT).show();
       });
       box.addView(copy);
       ScrollView sv = new ScrollView(this); TextView tv = new TextView(this); tv.setText(log); tv.setTextSize(11f); tv.setTextIsSelectable(true);

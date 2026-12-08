@@ -1,5 +1,5 @@
 name: PC app
-# Validate the Windows companion for release builds and UI change verification.
+# Validate the Windows companion for release, UI, and localization changes.
 
 on:
   pull_request:

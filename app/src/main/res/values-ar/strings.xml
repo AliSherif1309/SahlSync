@@ -1,0 +1,8 @@
+<resources>
+ <string name="app_name">سهل للمزامنة</string>
+ <string name="app_name_preview">سهل للمزامنة - نسخة تجريبية</string>
+ <string name="crash_title">تقرير أعطال سهل</string>
+ <string name="crash_no_report">لا يوجد تقرير</string>
+ <string name="crash_copy">نسخ التقرير</string>
+ <string name="crash_copied">تم النسخ</string>
+</resources>
