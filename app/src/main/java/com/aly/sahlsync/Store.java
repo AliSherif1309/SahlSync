@@ -188,11 +188,24 @@ final class Store {
   clearCheckpoints(c.getSharedPreferences("upload-checkpoints",Context.MODE_PRIVATE),pair);
   clearCheckpoints(c.getSharedPreferences("gdrive-upload-checkpoints",Context.MODE_PRIVATE),pair);
  }
+ static synchronized void remap(Context c,JSONObject pair)throws Exception{
+  String id=pair.getString("id");
+  clearCheckpoints(c.getSharedPreferences("upload-checkpoints",Context.MODE_PRIVATE),id);
+  clearCheckpoints(c.getSharedPreferences("gdrive-upload-checkpoints",Context.MODE_PRIVATE),id);
+  android.database.sqlite.SQLiteDatabase database=db(c);
+  database.beginTransaction();
+  try{
+   database.delete("receipts","pair=?",new String[]{id});
+   update(c,pair);
+   database.setTransactionSuccessful();
+  }finally{database.endTransaction();}
+ }
+
  private static void clearCheckpoints(SharedPreferences checkpoints,String pair){
   SharedPreferences.Editor edit=checkpoints.edit();
   String prefix=pair+":";
   for(String key:checkpoints.getAll().keySet())if(key.equals(pair)||key.startsWith(prefix))edit.remove(key);
-  edit.apply();
+  if(!edit.commit())throw new IllegalStateException("Could not clear upload checkpoints");
  }
  /** Sync records for every file inside a folder (path prefix ending in "/"). */
  static synchronized Map<String,JSONObject> under(Context c,String pair,String prefix)throws Exception{
@@ -244,6 +257,33 @@ final class Store {
    prefs(c).edit().putLong("historyVersion",now).apply();
   }catch(Exception ignored){/* History must never contain credentials or response bodies. */}
  }
+ static synchronized void markSyncSuccessful(Context c,long completed){
+  SharedPreferences settings=prefs(c);
+  if(completed>settings.getLong("lastSuccessfulSync",0))
+   settings.edit().putLong("lastSuccessfulSync",completed).apply();
+ }
+
+ static synchronized long lastSuccessfulSync(Context c)throws Exception{
+  long result=prefs(c).getLong("lastSuccessfulSync",0);
+  if(result>0)return result;
+  // Recognize successful cloud runs recorded before the explicit success timestamp existed.
+  JSONArray recent=historyList(c,null,500);
+  for(int i=0;i<recent.length();i++){
+   JSONObject event=recent.getJSONObject(i);
+   String message=event.optString("message");
+   if((message.startsWith("Backup finished: ")||message.startsWith("Scheduled backup finished: "))
+    &&message.endsWith(", 0 conflicts."))return event.optLong("time");
+  }
+  return 0;
+ }
+
+ static synchronized void forgetLanState(Context c,String archiveKey){
+  if(!c.getSharedPreferences("lan-sync-state",Context.MODE_PRIVATE).edit()
+   .remove("state-"+archiveKey).remove("hashes-"+archiveKey).commit())
+   throw new IllegalStateException("Could not clear the previous Wi-Fi sync baseline");
+  db(c).delete("lan_files","archive_key=?",new String[]{archiveKey});
+ }
+
  static final class LanFileState {
   final String lastHash,sig,hash;
   LanFileState(String lastHash,String sig,String hash){

@@ -108,12 +108,18 @@ def inventory(root):
 
     def walk(folder):
         nonlocal visited
-        for entry in sorted(folder.iterdir()):
+        try:
+            entries = sorted(folder.iterdir())
+        except OSError:
+            skipped.append("" if folder == root else folder.relative_to(root).as_posix())
+            return
+        for entry in entries:
             visited += 1
             if visited > MAX_ITEMS:
                 raise OverflowError("Folder has too many items")
             name = entry.relative_to(root).as_posix()
-            if entry.name.lower().startswith("sahl-sync-staging-"):
+            if (entry.name.lower().startswith(("sahl-sync-staging-", "sahl-sync-previous-"))
+                    or entry.name.lower() == ".sahl-sync-history"):
                 continue
             try:
                 parts(name)
@@ -133,9 +139,14 @@ def inventory(root):
                 except (ValueError, OSError):
                     skipped.append(name)
 
-    walk(root)
+    try:
+        if not stat.S_ISDIR(checked_stat(root).st_mode):
+            raise ValueError("Shared folder is unavailable")
+        walk(root)
+    except (OSError, ValueError):
+        skipped.append("")
     save_hash_batch(pending_save)
-    return {"files": files, "skipped": len(skipped)}
+    return {"files": files, "skipped": len(skipped), "skippedPaths": skipped, "incomplete": bool(skipped)}
 
 
 def destination(root, name, create=False):

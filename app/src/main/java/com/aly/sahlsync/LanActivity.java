@@ -113,10 +113,11 @@ public final class LanActivity extends Activity {
   content.addView(progress);
   stop=SahlTheme.secondary(this,"Stop",()->{
    androidx.work.WorkManager.getInstance(getApplicationContext()).cancelUniqueWork(LanWorker.MANUAL);
+   androidx.work.WorkManager.getInstance(getApplicationContext()).cancelAllWorkByTag(LanWorker.MANUAL);
    androidx.work.WorkManager.getInstance(getApplicationContext()).cancelAllWorkByTag(LanWorker.AUTO_TAG);
    try{for(LanPairs.Pair p:pairs.list())LanWorker.schedule(getApplicationContext(),p);}catch(Exception ignored){}   // keep future auto syncs
    progress.setText(Tr.t(this,"Stopping after the current step…"));});
-  (watched=androidx.work.WorkManager.getInstance(getApplicationContext()).getWorkInfosForUniqueWorkLiveData(LanWorker.MANUAL)).observeForever(watcher=infos->{
+  (watched=androidx.work.WorkManager.getInstance(getApplicationContext()).getWorkInfosByTagLiveData(LanWorker.MANUAL)).observeForever(watcher=infos->{
    boolean active=false;String label=null;
    for(androidx.work.WorkInfo info:infos){
     if(!info.getState().isFinished())active=true;
@@ -338,18 +339,36 @@ public final class LanActivity extends Activity {
    LanPairs.Pair target=pairs.get(pairId);
    if(target==null)return;
    Uri uri=data.getData();
-   int required=Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+   int required=Intent.FLAG_GRANT_READ_URI_PERMISSION;
+   if(LanFolderSync.Mode.from(target.mode)!=LanFolderSync.Mode.SEND_ONLY)required|=Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
    if((data.getFlags()&required)!=required)throw new SecurityException();
-   getContentResolver().takePersistableUriPermission(uri,
-    Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-   if(!uri.toString().equals(target.tree)){
-    target.tree=uri.toString();
-    target.result="";
-    target.lastCompleted=0;
-    pairs.update(target);
-   }
-   refresh();
+   int granted=data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+   getContentResolver().takePersistableUriPermission(uri,granted);
+   setControls(false);
+   executor.execute(()->remapFolder(pairId,uri));
   }catch(Exception error){progress.setText("Choose a writable folder on your phone.");}
+ }
+
+ private void remapFolder(String id,Uri uri){
+  try{
+   android.content.Context context=getApplicationContext();
+   LanWorker.cancel(context,id);
+   synchronized(LanWorker.class){
+    synchronized(FolderChangeWork.class){
+     LanWorker.cancel(context,id);
+     LanPairs.Pair target=pairs.get(id);
+     if(target!=null){
+      target.remap(uri.toString(),key->Store.forgetLanState(context,key));
+      pairs.update(target);
+      FolderChangeWork.reset(context,id,true);
+      LanWorker.schedule(context,target);
+     }
+    }
+   }
+   runOnUiThread(()->{if(!isDestroyed()){setControls(true);refresh();}});
+  }catch(Exception error){
+   runOnUiThread(()->{if(!isDestroyed()){setControls(true);progress.setText("Could not change the phone folder.");}});
+  }
  }
 
  @Override protected void onSaveInstanceState(Bundle out){

@@ -126,7 +126,13 @@ final class FolderSync {
    if(phoneFolder||cloudFolder){
     if(direction==SyncDirection.NEWEST&&pair.syncDeletions&&(phone==null)!=(remote==null)){
      Map<String,JSONObject> known=Store.under(context,pairId,relative+"/");
-     if(!known.isEmpty()&&(phone==null?deleteCloudFolder(remote,relative,known):deletePhoneFolder(remoteFolderId,phone,relative,known)))continue;
+     try{
+      if(!known.isEmpty()&&(phone==null?deleteCloudFolder(remote,relative,known):deletePhoneFolder(remoteFolderId,phone,relative,known)))continue;
+     }catch(CloudDrive.HttpError e){
+      if(!e.conflict)throw e;
+      conflict(relative,drive.providerName()+" changed during sync. Retry after reviewing both copies.");
+      continue;
+     }
     }
     if(remote==null&&direction==SyncDirection.DOWNLOAD)continue;
     if(phone==null&&direction==SyncDirection.UPLOAD)continue;
@@ -277,33 +283,47 @@ final class FolderSync {
  }
 
  private boolean deleteCloudFolder(CloudDrive.RemoteItem folder,String relative,Map<String,JSONObject> known)throws Exception{
-  List<Object[]> files=new ArrayList<>();
-  if(!collectCloud(folder.id,relative+"/",known,files,0))return false;
-  for(Object[] entry:files){
+  List<CloudLeaf> files=new ArrayList<>();
+  List<String> folders=new ArrayList<>();
+  if(!collectCloud(folder.id,relative+"/",known,files,folders,0))return false;
+  for(CloudLeaf leaf:files){
    BackupCancellation.check();
-   CloudDrive.RemoteItem cloud=(CloudDrive.RemoteItem)entry[0];
-   JSONObject receipt=(JSONObject)entry[1];
-   String path=receipt.getString("path"),name=receipt.optString("name",cloud.name);
-   String parentId=cloud.parentId.isEmpty()?folder.id:cloud.parentId;
-   new CloudBackup(context,drive,pair,parentId,path,name).archive(cloud.toBackupItem(),receipt.getString("hash"));
+   String path=leaf.receipt.getString("path");
+   deleteCloud(leaf.parent,leaf.item.name,path,leaf.item,leaf.receipt);
   }
-  drive.delete(folder.id,null);
-  for(Object[] entry:files)Store.forget(context,pairId,((JSONObject)entry[1]).getString("path"));
-  Store.history(context,pairId,relative+"/: folder deleted from "+drive.providerName()+" ("+files.size()+" files kept in Version history).");
-  deleted++;
+  for(String id:folders){
+   BackupCancellation.check();
+   drive.deleteEmptyFolder(id);
+  }
   return true;
  }
 
- private boolean collectCloud(String folderId,String prefix,Map<String,JSONObject> known,List<Object[]> out,int depth)throws Exception{
+ private static final class CloudLeaf {
+  final String parent;
+  final CloudDrive.RemoteItem item;
+  final JSONObject receipt;
+  CloudLeaf(String parent,CloudDrive.RemoteItem item,JSONObject receipt){
+   this.parent=parent;this.item=item;this.receipt=receipt;
+  }
+ }
+
+ private boolean collectCloud(String folderId,String prefix,Map<String,JSONObject> known,List<CloudLeaf> files,
+  List<String> folders,int depth)throws Exception{
   if(depth>32)return false;
   for(CloudDrive.RemoteItem row:drive.children(folderId)){
+   BackupCancellation.check();
    String path=prefix+row.name;
-   if(row.folder){if(!collectCloud(row.id,path+"/",known,out,depth+1))return false;continue;}
+   if(reserved(row.name)||BackupRules.excluded(path,pair.exclude)||!row.supported)return false;
+   if(row.folder){
+    if(!collectCloud(row.id,path+"/",known,files,folders,depth+1))return false;
+    continue;
+   }
    JSONObject receipt=known.get(path);
-   if(receipt==null||!row.id.equals(receipt.optString("id"))||!row.versionTag.equals(receipt.optString("tag"))
-    ||row.size!=receipt.optLong("size",-2))return false;
-   out.add(new Object[]{row,receipt});
+   if(receipt==null||row.versionTag.isEmpty()||!row.id.equals(receipt.optString("id"))
+    ||!row.versionTag.equals(receipt.optString("tag"))||row.size!=receipt.optLong("size",-2))return false;
+   files.add(new CloudLeaf(folderId,row,receipt));
   }
+  folders.add(folderId);
   return true;
  }
 

@@ -1,7 +1,7 @@
 package com.aly.sahlsync;
 
 import org.junit.Test;
-import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.*;
 import static com.aly.sahlsync.LanFolderSync.Action.*;
 import static com.aly.sahlsync.LanFolderSync.Mode.*;
 
@@ -26,5 +26,36 @@ public class LanFolderSyncTest {
  @Test public void preservesBothCopiesIfTimeCannotDecide(){
   assertEquals(CONFLICT,LanFolderSync.action(TWO_WAY,"a","b",1,1));
   assertEquals(CONFLICT,LanFolderSync.action(TWO_WAY,"a","b",0,2));
+ }
+ @Test public void incompleteInventorySuppressesBothDeletionsAndStillAllowsTransfers(){
+  assertEquals(DELETE_PC,LanFolderSync.plan(TWO_WAY,"","a",0,1,"a",true,false));
+  assertEquals(DELETE_PHONE,LanFolderSync.plan(TWO_WAY,"a","",1,0,"a",true,false));
+  boolean complete=LanFolderSync.inventoryComplete(0,1,false);
+  assertFalse(complete);
+  assertFalse(LanFolderSync.inventoryComplete(1,0,false));
+  assertFalse(LanFolderSync.inventoryComplete(0,0,true));
+  assertTrue(LanFolderSync.inventoryComplete(0,0,false));
+  assertEquals(RECEIVE,LanFolderSync.plan(TWO_WAY,"","a",0,1,"a",complete,false));
+  assertEquals(SEND,LanFolderSync.plan(TWO_WAY,"a","",1,0,"a",complete,false));
+  assertEquals(SKIP,LanFolderSync.plan(TWO_WAY,"","a",0,1,"a",complete,true));
+ }
+
+ @Test public void remappingClearsThePreviousBaselineAndRotatesTheArchiveKey(){
+  LanPairs.Pair pair=new LanPairs.Pair("pair","Pair");
+  pair.tree="old";pair.code="SAHL1 address legacy token";pair.legacyArchive=true;
+  pair.lastCompleted=5;pair.result="done";pair.autoMinutes=15;
+  java.util.List<String> cleared=new java.util.ArrayList<>();
+  pair.remap("new",cleared::add);
+  assertEquals(java.util.Collections.singletonList("legacy"),cleared);
+  assertFalse(pair.legacyArchive);
+  assertEquals("new",pair.tree);
+  assertEquals(0,pair.lastCompleted);
+  assertEquals("",pair.result);
+  assertEquals(15,pair.autoMinutes);
+  String key=pair.archiveKey;
+  assertFalse(key.isEmpty());
+  pair.remap("new",cleared::add);
+  assertEquals(key,cleared.get(1));
+  assertNotEquals(key,pair.archiveKey);
  }
 }
