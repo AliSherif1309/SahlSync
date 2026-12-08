@@ -566,7 +566,7 @@ public final class MainActivity extends Activity {
       int pct=(int)(accepted*100/total);
       if(bar!=null){bar.setVisibility(View.VISIBLE);bar.setIndeterminate(false);bar.setProgress(pct);}
       String verb=progress.getBoolean("resumed",false)?"Resumed upload":"Uploading";
-      transfer=String.format(Locale.getDefault(),"\n%s: %.1f / %.1f MiB (%d%%)",
+      transfer=String.format(Tr.locale(this),"\n%s: %.1f / %.1f MiB (%d%%)",
        verb,accepted/1048576.0,total/1048576.0,pct);
      }else if(bar!=null){
       bar.setVisibility(View.VISIBLE);bar.setIndeterminate(true);
@@ -578,7 +578,7 @@ public final class MainActivity extends Activity {
       +" downloaded, "+progress.getInt("unchanged",0)+" unchanged, "+progress.getInt("conflicts",0)+" conflicts");
      break;
     case ENQUEUED: label.setText(prefix+(timed?(selected.getNextScheduleTimeMillis()>System.currentTimeMillis()
-      ?"Next: "+java.text.DateFormat.getDateTimeInstance().format(new Date(selected.getNextScheduleTimeMillis()))
+      ?"Next: "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this)).format(new Date(selected.getNextScheduleTimeMillis()))
       :"Due / waiting for Android and selected conditions"):periodic?"Scheduled / waiting for Android and selected conditions":"Queued / waiting for network, battery or another backup")+(selected.getRunAttemptCount()>0?" - retry pending":""));break;
     case SUCCEEDED: label.setText(prefix+selected.getOutputData().getString("summary"));break;
     case FAILED: label.setText(prefix+Objects.toString(selected.getOutputData().getString("summary"),
@@ -660,7 +660,7 @@ public final class MainActivity extends Activity {
  private void refreshHistory(){history.setText(historyText(3));}
  private String historyText(int limit){return historyText("history",limit);}
  private String historyText(String key,int limit){
-  try{String pairId="history".equals(key)?null:key.substring("history-".length());JSONArray all=Store.historyList(this,pairId,limit);StringBuilder text=new StringBuilder();for(int i=0;i<all.length();i++){JSONObject row=all.getJSONObject(i);text.append(java.text.DateFormat.getDateTimeInstance().format(new Date(row.getLong("time")))).append('\n').append(row.getString("message")).append("\n\n");}return text.length()==0?"No backup runs yet.":text.toString();}
+  try{String pairId="history".equals(key)?null:key.substring("history-".length());JSONArray all=Store.historyList(this,pairId,limit);StringBuilder text=new StringBuilder();for(int i=0;i<all.length();i++){JSONObject row=all.getJSONObject(i);text.append(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this)).format(new Date(row.getLong("time")))).append('\n').append(row.getString("message")).append("\n\n");}return text.length()==0?"No backup runs yet.":text.toString();}
   catch(Exception e){return "History is unavailable.";}
  }
  private void updateAccountButtons(){
@@ -957,7 +957,7 @@ public final class MainActivity extends Activity {
      if(versions.isEmpty()){message("No older copies yet. On the next change, Sahl Sync archives the current file before updating it. Old hash-named alpha copies are unchanged.");return;}
      try{
       String[] labels=new String[versions.size()];
-      for(int i=0;i<labels.length;i++){CloudDrive.RemoteItem version=versions.get(i);String filename=version.name;long date=Long.parseLong(filename.substring(0,filename.indexOf('-')));labels[i]=java.text.DateFormat.getDateTimeInstance().format(new Date(date))+" - "+version.size+" bytes";}
+      for(int i=0;i<labels.length;i++){CloudDrive.RemoteItem version=versions.get(i);String filename=version.name;long date=Long.parseLong(filename.substring(0,filename.indexOf('-')));labels[i]=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this)).format(new Date(date))+" - "+version.size+" bytes";}
       Tr.builder(this).setTitle(file.getString("name")+" - older copies").setItems(labels,(d,index)->{
        try{CloudDrive.RemoteItem version=versions.get(index);Tr.builder(this).setTitle("Save older version?").setMessage("Save this version as a separate file on your phone. Your current file and cloud backup stay unchanged.").setNegativeButton("Cancel",null).setPositiveButton("Save a copy",(dialog,which)->downloadSnapshot(pair,file,version)).show();}catch(Exception e){message("Could not select version.");}
       }).setNegativeButton("Close",null).show();

@@ -121,6 +121,7 @@ final class Tr {
   arabic=null;
  }
  static String language(Context c){return c.getSharedPreferences("sync",Context.MODE_PRIVATE).getString("language","auto");}
+ static Locale locale(Context c){String mode=language(c);return "auto".equals(mode)?c.getResources().getConfiguration().getLocales().get(0):Locale.forLanguageTag(mode);}
 
  static String[] all(Context c,String[] values){
   String[] out=new String[values.length];for(int i=0;i<values.length;i++)out[i]=t(c,values[i]);return out;

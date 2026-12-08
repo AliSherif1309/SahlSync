@@ -46,7 +46,7 @@ final class ScheduleEditor {
   int mask=pair.optInt("scheduleDays",31);
   for(int index=0;index<7;index++){
    CheckBox day=new CheckBox(activity);
-   day.setText(DayOfWeek.of(index+1).getDisplayName(TextStyle.FULL,Locale.getDefault()));
+   day.setText(DayOfWeek.of(index+1).getDisplayName(TextStyle.FULL,Tr.locale(activity)));
    day.setChecked((mask&(1<<index))!=0);
    weekdays[index]=day;
    days.addView(day);

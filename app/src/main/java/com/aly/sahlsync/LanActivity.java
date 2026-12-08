@@ -158,12 +158,12 @@ public final class LanActivity extends Activity {
    if(!running)progress.setText(selected.result);
    else{ticker.removeCallbacks(tick);ticker.post(tick);}
    lastRun.setText(selected.lastCompleted==0?"":"Last completed sync: "+
-    java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(selected.lastCompleted)));
+    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this)).format(new java.util.Date(selected.lastCompleted)));
    mode.setText("Direction: "+selectedMode().label);
    int icon=selectedMode()==LanFolderSync.Mode.SEND_ONLY?R.drawable.ic_direction_forward:selectedMode()==LanFolderSync.Mode.RECEIVE_ONLY?R.drawable.ic_direction_backward:R.drawable.ic_direction_both;
    mode.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,icon,0);
    options.setText(Tr.t(this,"Auto sync: ")+Tr.t(this,autoLabel(selected.autoMinutes))
-    +(selected.autoMinutes>=1440&&selected.autoTime>=0?String.format(java.util.Locale.US," %02d:%02d",selected.autoTime/60,selected.autoTime%60):"")+" · "+Tr.t(this,selected.deletions?"Deletions sync":"Deletions off"));
+    +(selected.autoMinutes>=1440&&selected.autoTime>=0?String.format(Tr.locale(this)," %02d:%02d",selected.autoTime/60,selected.autoTime%60):"")+" · "+Tr.t(this,selected.deletions?"Deletions sync":"Deletions off"));
    syncAll.setVisibility(all.size()>1?android.view.View.VISIBLE:android.view.View.GONE);
    setControls(!(running||LanRunner.busy));
    LanWorker.schedule(getApplicationContext(),selected);
@@ -200,7 +200,7 @@ public final class LanActivity extends Activity {
   form.addView(auto);
   int[] time={dialogState!=null&&"options".equals(activeDialog)?dialogState.getInt("time",21*60):target.autoTime>=0?target.autoTime:21*60};dialogTime=time;
   Button pickTime=SahlTheme.secondary(this,"",()->{});
-  Runnable label=()->pickTime.setText(Tr.t(this,"Time: ")+String.format(java.util.Locale.US,"%02d:%02d",time[0]/60,time[0]%60));
+  Runnable label=()->pickTime.setText(Tr.t(this,"Time: ")+String.format(Tr.locale(this),"%02d:%02d",time[0]/60,time[0]%60));
   label.run();
   pickTime.setOnClickListener(v->new android.app.TimePickerDialog(this,(view,h,m)->{time[0]=h*60+m;label.run();},time[0]/60,time[0]%60,
    android.text.format.DateFormat.is24HourFormat(this)).show());
@@ -454,7 +454,7 @@ public final class LanActivity extends Activity {
      if(versions.isEmpty())dialog.setMessage("No older versions saved for this folder.");
      else{
       String[] labels=new String[versions.size()];
-      java.text.DateFormat date=java.text.DateFormat.getDateTimeInstance();
+      java.text.DateFormat date=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this));
       for(int i=0;i<labels.length;i++){
        LanVersions.Version version=versions.get(i);
        labels[i]=version.path+"\n"+version.side+" · "+date.format(new java.util.Date(version.savedAt));
