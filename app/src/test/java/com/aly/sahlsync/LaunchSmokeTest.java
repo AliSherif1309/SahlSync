@@ -20,6 +20,10 @@ import org.robolectric.android.controller.ActivityController;
 public final class LaunchSmokeTest {
  private void checkActivity(Class<? extends Activity> type,String language){
   Context context=RuntimeEnvironment.getApplication();
+  try { androidx.work.WorkManager.getInstance(context); }
+  catch (IllegalStateException missing) {
+   androidx.work.WorkManager.initialize(context,new androidx.work.Configuration.Builder().build());
+  }
   Tr.setLanguage(context,language);
   Store.prefs(context).edit().putBoolean("setupSeen",true).putBoolean("backgroundSetupOffered",true).apply();
   Intent intent=new Intent(context,type);
