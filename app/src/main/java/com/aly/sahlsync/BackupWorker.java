@@ -239,7 +239,7 @@ public final class BackupWorker extends Worker {
 
  @Override public void onStopped(){
   super.onStopped();
-  if(getStopReason()==WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT){
+  if(android.os.Build.VERSION.SDK_INT>=31&&getStopReason()==WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT){
    Context context=getApplicationContext();
    Store.history(context,getInputData().getString("pair"),context.getString(R.string.backup_fgs_timeout));
   }

@@ -297,7 +297,7 @@ public final class PhoneDataActivity extends Activity {
    try{
     int required=Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     if((data.getFlags()&required)!=required)throw new SecurityException("Missing folder grant");
-    getContentResolver().takePersistableUriPermission(uri,data.getFlags()&required);
+    getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
     boolean granted=false;
     for(android.content.UriPermission grant:getContentResolver().getPersistedUriPermissions())
      if(grant.getUri().equals(uri)&&grant.isReadPermission()&&grant.isWritePermission())granted=true;
