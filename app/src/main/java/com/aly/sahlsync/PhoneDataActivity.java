@@ -272,7 +272,10 @@ public final class PhoneDataActivity extends Activity {
   if(result!=RESULT_OK||data==null||data.getData()==null)return;
   Uri uri=data.getData();
   if(request==FOLDER){
-   getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+   int needed=Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+   if((data.getFlags()&needed)!=needed){toast("Folder access was not granted. Please select a folder with read and write access.");return;}
+   try{getContentResolver().takePersistableUriPermission(uri,needed);}
+   catch(SecurityException error){toast("Could not save folder access. Please select the folder again.");return;}
    prefs.edit().putString("folder",uri.toString()).apply();
    PhoneDataWorker.schedule(getApplicationContext());
    refresh();

@@ -239,6 +239,9 @@ public final class BackupWorker extends Worker {
 
  private String stopReasonLabel(){
   if(android.os.Build.VERSION.SDK_INT<31)return "interrupted";
+  if(android.os.Build.VERSION.SDK_INT>=35
+   &&getStopReason()==WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT)
+   return "foreground sync time limit reached; retry to continue";
   switch(getStopReason()){
    case WorkInfo.STOP_REASON_CANCELLED_BY_APP: return "cancelled";
    case WorkInfo.STOP_REASON_USER: return "stopped by user/system";

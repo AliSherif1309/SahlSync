@@ -234,6 +234,7 @@ final class PhoneData {
    String file=part.optString("__file");
    if(inserted!=null&&!file.isEmpty()){
     File data=new File(work,file);
+    if(!data.getCanonicalPath().startsWith(work.getCanonicalPath()+File.separator))throw new IOException("Unsafe attachment path.");
     if(data.isFile())try(InputStream in=new FileInputStream(data);OutputStream out=resolver.openOutputStream(inserted)){
      if(out!=null){byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1)out.write(buffer,0,n);}
     }
@@ -254,17 +255,7 @@ final class PhoneData {
  }
 
  private void unzip(Uri backup,File target)throws IOException{
-  String root=target.getCanonicalPath()+File.separator;
-  try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(resolver.openInputStream(backup)))){
-   ZipEntry entry;byte[] buffer=new byte[65536];
-   while((entry=zip.getNextEntry())!=null){
-    File file=new File(target,entry.getName());
-    if(!file.getCanonicalPath().startsWith(root))throw new IOException("Unsafe backup file.");
-    if(entry.isDirectory()){file.mkdirs();continue;}
-    file.getParentFile().mkdirs();
-    try(OutputStream out=new FileOutputStream(file)){int n;while((n=zip.read(buffer))!=-1)out.write(buffer,0,n);}
-   }
-  }
+  RestoreLimits.extract(resolver.openInputStream(backup),target);
  }
 
  private static void deleteTree(File file){
@@ -346,11 +337,9 @@ final class PhoneData {
 
  /** Reads a saved app list and marks which apps are not installed on this phone. */
  List<App> readAppList(Uri file)throws Exception{
-  StringBuilder text=new StringBuilder();
-  try(BufferedReader in=new BufferedReader(new InputStreamReader(resolver.openInputStream(file),StandardCharsets.UTF_8))){
-   String line;while((line=in.readLine())!=null)text.append(line).append('\n');
-  }
-  JSONArray list=new JSONObject(text.toString()).getJSONArray("apps");
+  byte[] text;
+  try(InputStream in=resolver.openInputStream(file)){text=RestoreLimits.readAppList(in);}
+  JSONArray list=new JSONObject(new String(text,StandardCharsets.UTF_8)).getJSONArray("apps");
   PackageManager pm=context.getPackageManager();
   List<App> apps=new ArrayList<>();
   for(int i=0;i<list.length();i++){

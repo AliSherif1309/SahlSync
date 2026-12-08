@@ -73,14 +73,16 @@ public final class LanWorker extends Worker {
  }
 
  private long lastUpdate;
+ private boolean foreground;
  private void show(Context context,String title,String text){
   setProgressAsync(new Data.Builder().putString("label",title+"\n"+Tr.t(context,text)).build());
-  if(System.currentTimeMillis()-lastUpdate<1000)return;
+  if(!foreground||System.currentTimeMillis()-lastUpdate<1000)return;
   lastUpdate=System.currentTimeMillis();
   try{
-   setForegroundAsync(BackupNotifications.lanRunning(context,0x2A11,Tr.t(context,"Syncing with PC: ")+title,Tr.t(context,text),
-    LanFolderSync.done,LanFolderSync.todo,WorkManager.getInstance(context).createCancelPendingIntent(getId())));
-  }catch(Exception ignored){/* Notification is optional; the sync continues. */}
+   ForegroundInfo info=BackupNotifications.lanRunning(context,0x2A11,Tr.t(context,"Syncing with PC: ")+title,Tr.t(context,text),
+    LanFolderSync.done,LanFolderSync.todo,WorkManager.getInstance(context).createCancelPendingIntent(getId()));
+   context.getSystemService(android.app.NotificationManager.class).notify(info.getNotificationId(),info.getNotification());
+  }catch(SecurityException error){android.util.Log.w("SahlSync","Could not update Wi-Fi sync notification",error);}
  }
 
  @NonNull @Override public Result doWork(){
@@ -90,6 +92,10 @@ public final class LanWorker extends Worker {
   synchronized(LanWorker.class){
    BackupCancellation.bind(this::isStopped);
    try{
+    try{setForegroundAsync(getForegroundInfo()).get();foreground=true;}
+    catch(java.util.concurrent.ExecutionException error){
+     android.util.Log.w("SahlSync","Android declined Wi-Fi foreground promotion; continuing as background work",error);
+    }
     LanPairs pairs=LanPairs.open(context);
     // Accept manual requests already persisted by earlier versions.
     String[] ids=input.getStringArray("pairs");
