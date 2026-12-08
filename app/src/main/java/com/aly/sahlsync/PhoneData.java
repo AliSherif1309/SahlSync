@@ -271,7 +271,7 @@ final class PhoneData {
     if(++entries>maxEntries)throw new IOException("Backup contains too many entries.");
     File file=new File(target,entry.getName());String path=file.getCanonicalPath();
     if(!path.startsWith(root)||!seen.add(path))throw new IOException("Unsafe or duplicate backup entry.");
-    if(entry.isDirectory()){file.mkdirs();continue;}
+    if(entry.isDirectory()){if(zip.read()!=-1)throw new IOException("Directory entry contains data.");file.mkdirs();continue;}
     file.getParentFile().mkdirs();long size=0;
     try(OutputStream out=new FileOutputStream(file)){
      int n;while((n=zip.read(buffer))!=-1){
