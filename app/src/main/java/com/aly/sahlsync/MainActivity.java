@@ -47,7 +47,7 @@ public final class MainActivity extends Activity {
   }
   if(Auth.configured())io.execute(()->{try{IMultipleAccountPublicClientApplication app=Auth.open(getApplicationContext());runOnUiThread(()->{auth=app;loadAccount();});}catch(Exception e){runOnUiThread(()->{updateAccountStatus();});}});
  }
- @Override protected void onResume(){super.onResume();BackupNotifications.refreshStatus(this);googleAccounts=GoogleAuth.accounts(this);refreshAccountsTab();refreshSettingsStatus();if(auth!=null)loadAccount();
+ @Override protected void onResume(){super.onResume();refreshHealth();BackupNotifications.refreshStatus(this);googleAccounts=GoogleAuth.accounts(this);refreshAccountsTab();refreshSettingsStatus();if(auth!=null)loadAccount();
   UpdateCheckReceiver.schedule(this);if(!updateCheckedThisRun){updateCheckedThisRun=true;checkForUpdates(null);}}
  private void offerBackgroundSetupForExistingSchedules(){
   if(backgroundAllowed()||Store.prefs(this).getBoolean("backgroundSetupOffered",false))return;
@@ -90,6 +90,9 @@ public final class MainActivity extends Activity {
   }
  }
 
+ private SahlTheme.SahlDialog healthDialog;
+ private LinearLayout healthForm;
+ private String healthLanPair;
  private void showBackgroundSetup(){
   Store.prefs(this).edit().putBoolean("setupSeen",true).apply();
   LinearLayout form=new LinearLayout(this);
@@ -105,34 +108,94 @@ public final class MainActivity extends Activity {
   pinned.setText(getString(R.string.ui_fedd4b8cf84a));
   pinned.setChecked(Store.prefs(this).getBoolean("pinnedStatus",false));
   form.addView(pinned);
-  if(backgroundAllowed()){
-   form.addView(SahlTheme.label(this,"Battery optimization exemption is enabled.",14,SahlTheme.MUTED));
-  }else{
-   form.addView(SahlTheme.button(this,getString(R.string.ui_c9c6300e3f3f),()->{
-    saveNotificationOptions(results.isChecked(),pinned.isChecked());
-    openBackgroundPermission();
-   }));
-  }
-  form.addView(SahlTheme.label(this,"If backups are still delayed, check your phone's background app settings.",14,SahlTheme.MUTED));
-  ScrollView scroll=new ScrollView(this);
-  scroll.addView(form);
-  Tr.builder(this).setTitle(getString(R.string.ui_0b0f574bf707)).setView(scroll)
-   .setNegativeButton(getString(R.string.ui_bbfa773e5a63),null)
-   .setNeutralButton("App settings",(dialog,button)->{
-    saveNotificationOptions(results.isChecked(),pinned.isChecked());
-    startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",getPackageName(),null)));
-   })
-   .setPositiveButton(getString(R.string.ui_efc007a393f6),(dialog,button)->{
-    saveNotificationOptions(results.isChecked(),pinned.isChecked());
-    if((results.isChecked()||pinned.isChecked())&&!BackupNotifications.permitted(this)){
-     if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
-      requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},610);
-     else startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-      .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));
-    }
-   }).show();
+  healthForm=new LinearLayout(this);healthForm.setOrientation(LinearLayout.VERTICAL);form.addView(healthForm);
+  refreshHealth();
+  healthDialog=new SahlTheme.DialogBuilder(this).setTitle(getString(R.string.health_title)).setView(form)
+   .setPositiveButton(getString(R.string.ui_efc007a393f6),(d,w)->saveNotificationOptions(results.isChecked(),pinned.isChecked())).show();
+  healthDialog.setOnDismissListener(d->{healthDialog=null;healthForm=null;});
+ }
+ private void healthRow(int title,boolean ok,Runnable fix){
+  healthForm.addView(SahlTheme.label(this,getString(title)+": "+getString(ok?R.string.health_ok:R.string.health_attention),15,SahlTheme.TEXT));
+  if(!ok)healthForm.addView(SahlTheme.secondary(this,getString(R.string.health_fix),fix));
+ }
+ private void healthSettings(String action){
+  try{startActivity(new Intent(action,Uri.fromParts("package",getPackageName(),null)));}
+  catch(ActivityNotFoundException|SecurityException e){message(getString(R.string.health_settings_unavailable));}
+ }
+ private void refreshHealth(){
+  if(healthForm==null)return;healthForm.removeAllViews();
+  healthRow(R.string.health_notifications,BackupNotifications.permitted(this),()->{
+   if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},610);
+   else healthSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+  });
+  healthRow(R.string.health_battery,backgroundAllowed(),this::openBackgroundPermission);
+  healthForm.addView(SahlTheme.label(this,getString(R.string.health_oem),14,SahlTheme.MUTED));
+  android.net.ConnectivityManager network=getSystemService(android.net.ConnectivityManager.class);
+  boolean restricted=android.os.Build.VERSION.SDK_INT>=24&&network!=null&&network.getRestrictBackgroundStatus()==android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED;
+  healthRow(R.string.health_data,!restricted,()->healthSettings(android.provider.Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS));
+  try{
+   JSONArray pairs=Store.pairs(this);
+   for(int i=0;i<pairs.length();i++){JSONObject pair=pairs.getJSONObject(i);if(!pair.optBoolean("enabled",true))continue;
+    folderHealth(pair.optString("name"),pair.optString("local"),SyncDirection.from(pair.optString("direction")),()->{editingPair=pair.optString("id");pickPhoneFolder(45,null);});
+   }
+   for(LanPairs.Pair pair:LanPairs.open(this).list()){
+    if(!pair.ready())continue;
+    folderHealth(pair.name,pair.tree,SyncDirection.from(pair.mode),()->{healthLanPair=pair.id;pickPhoneFolder(46,null);});
+   }
+  }catch(Exception error){healthForm.addView(SahlTheme.label(this,getString(R.string.health_unavailable),14,SahlTheme.MUTED));}
+ }
+ private void folderHealth(String name,String tree,SyncDirection direction,Runnable select){
+  boolean read=false,write=false,available=false;
+  for(android.content.UriPermission grant:getContentResolver().getPersistedUriPermissions())if(grant.getUri().toString().equals(tree)){read=grant.isReadPermission();write=grant.isWritePermission();}
+  if(read)try{
+   Uri uri=Uri.parse(tree);Uri document=android.provider.DocumentsContract.buildDocumentUriUsingTree(uri,android.provider.DocumentsContract.getTreeDocumentId(uri));
+   try(android.database.Cursor cursor=getContentResolver().query(document,new String[]{android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID},null,null,null)){available=cursor!=null&&cursor.moveToFirst();}
+  }catch(Exception ignored){}
+  SyncHealthCheck.GrantStatus state=SyncHealthCheck.folderGrant(direction,read,write,available);
+  healthForm.addView(SahlTheme.label(this,name+": "+getString(state==SyncHealthCheck.GrantStatus.OK?R.string.health_ok:R.string.health_folder_missing),14,SahlTheme.TEXT));
+  if(state!=SyncHealthCheck.GrantStatus.OK)healthForm.addView(SahlTheme.secondary(this,getString(R.string.health_reselect),select));
  }
 
+ private void configDocument(int request,Uri uri){
+  io.execute(()->{
+   try{
+    if(request==71){
+     JSONArray lan=new JSONArray();for(LanPairs.Pair pair:LanPairs.open(this).list())lan.put(new JSONObject().put("name",pair.name).put("mode",pair.mode).put("deletions",pair.deletions).put("autoMinutes",pair.autoMinutes).put("autoTime",pair.autoTime).put("autoCharging",pair.autoCharging));
+     byte[] bytes=SettingsBackup.exportConfig(Store.pairs(this),lan).toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+     try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new java.io.IOException();out.write(bytes);}
+     runOnUiThread(()->message(getString(R.string.config_exported)));return;
+    }
+    java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+    try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
+     if(in==null)throw new java.io.IOException();byte[] block=new byte[8192];int n;
+     while((n=in.read(block))!=-1){if(bytes.size()+n>2097152)throw new java.io.IOException();bytes.write(block,0,n);}
+    }
+    JSONObject config=SettingsBackup.parse(bytes.toString("UTF-8"));
+    runOnUiThread(()->{
+     if(isDestroyed()||isFinishing())return;
+     new SahlTheme.DialogBuilder(this).setTitle(getString(R.string.config_import)).setMessage(getString(R.string.config_summary,config.optJSONArray("cloudPairs").length(),config.optJSONArray("lanPairs").length()))
+      .setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.config_apply),(d,w)->applyConfig(config)).show();
+    });
+   }catch(Exception error){runOnUiThread(()->message(getString(R.string.config_error)));}
+  });
+ }
+ private void applyConfig(JSONObject config){
+  io.execute(()->{
+   try{
+    JSONArray cloud=config.getJSONArray("cloudPairs"),lan=config.getJSONArray("lanPairs");
+    for(int i=0;i<cloud.length();i++){
+     JSONObject pair=new JSONObject(cloud.getJSONObject(i).toString()).put("id",UUID.randomUUID().toString()).put("local","").put("account","").put("accountLabel","").put("enabled",false).put("needsRebinding",true).put("scheduleGeneration","");
+     Store.add(this,pair);
+    }
+    LanPairs pairs=LanPairs.open(this);
+    for(int i=0;i<lan.length();i++){
+     JSONObject value=lan.getJSONObject(i);LanPairs.Pair pair=pairs.add(value.getString("name"));pair.mode=value.getString("mode");pair.deletions=value.optBoolean("deletions",true);pair.autoMinutes=value.optInt("autoMinutes");pair.autoTime=value.optInt("autoTime",-1);pair.autoCharging=value.optBoolean("autoCharging");pairs.update(pair);
+    }
+    runOnUiThread(()->{draw();message(getString(R.string.config_imported));});
+   }catch(Exception error){runOnUiThread(()->message(getString(R.string.config_error)));}
+  });
+ }
  private void saveNotificationOptions(boolean results,boolean pinned){
   Store.prefs(this).edit().putBoolean("backupResults",results).putBoolean("pinnedStatus",pinned).apply();
   BackupNotifications.refreshStatus(this);
@@ -140,7 +203,7 @@ public final class MainActivity extends Activity {
 
  @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results){
   super.onRequestPermissionsResult(requestCode,permissions,results);
-  if(requestCode==610)BackupNotifications.refreshStatus(this);
+  if(requestCode==610){BackupNotifications.refreshStatus(this);refreshHealth();}
  }
  private static boolean updateCheckedThisRun=false;
 
@@ -357,7 +420,9 @@ public final class MainActivity extends Activity {
 
   LinearLayout prefsCard=card(settingsCol,"Settings");
   settingsStatus=SahlTheme.label(this,"",14,SahlTheme.MUTED);prefsCard.addView(settingsStatus);
-  prefsCard.addView(SahlTheme.secondary(this,getString(R.string.ui_0b0f574bf707),this::showBackgroundSetup));
+  prefsCard.addView(SahlTheme.secondary(this,getString(R.string.health_title),this::showBackgroundSetup));
+  prefsCard.addView(SahlTheme.secondary(this,getString(R.string.config_export),()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE,SettingsBackup.FILE_NAME),71)));
+  prefsCard.addView(SahlTheme.secondary(this,getString(R.string.config_import),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json"),72)));
   prefsCard.addView(SahlTheme.secondary(this,"Language / اللغة",this::chooseLanguage));
   LinearLayout updateCard=card(settingsCol,"Version & updates");
   updateCard.addView(SahlTheme.label(this,"Installed version: v"+BuildConfig.VERSION_NAME,14,SahlTheme.MUTED));
@@ -743,6 +808,15 @@ public final class MainActivity extends Activity {
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);
+  if(request==71||request==72){if(result==RESULT_OK&&data!=null&&data.getData()!=null)configDocument(request,data.getData());return;}
+  if(request==46){
+   String id=healthLanPair;healthLanPair=null;
+   if(result==RESULT_OK&&data!=null&&data.getData()!=null&&id!=null)try{
+    takeFolderGrant(data);LanPairs pairs=LanPairs.open(this);LanPairs.Pair pair=pairs.get(id);
+    if(pair!=null){pair.remap(data.getData().toString(),key->Store.forgetLanState(this,key));pairs.update(pair);}
+   }catch(Exception error){message(getString(R.string.health_unavailable));}
+   refreshHealth();return;
+  }
   if(request==43){saveSnapshotCopy(result,data);return;}
   if(request==44){completeWriteGrant(result,data);return;}
   if(request==45){
@@ -904,6 +978,7 @@ public final class MainActivity extends Activity {
         if(pair.has(field))updated.put(field,pair.get(field));
        if(!updated.optString("scheduleGeneration").isEmpty())
         updated.put("scheduleGeneration",UUID.randomUUID().toString());
+       if(updated.optBoolean("needsRebinding")&&!updated.optString("local").isEmpty()&&!updated.optString("account").isEmpty())updated.put("enabled",true).put("needsRebinding",false);
        Store.remap(this,updated);
        FolderChangeWork.reset(this,id,false);
        BackupSchedule.restore(this,updated);

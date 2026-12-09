@@ -137,4 +137,23 @@
  <string name="schedule_future">Pick a future date and time for the one-time backup.</string>
  <string name="phone_folder_grant_failed">Folder access could not be saved. Select the folder again and allow read and write access.</string>
  <string name="backup_fgs_timeout">Android stopped the backup because the foreground service time limit was reached. Completed files are kept; retry when the app is open.</string>
+    <string name="health_title">Setup &amp; Permissions Health Check</string>
+    <string name="health_ok">Allowed and available</string>
+    <string name="health_attention">Needs attention</string>
+    <string name="health_fix">Open settings / allow</string>
+    <string name="health_notifications">Notifications</string>
+    <string name="health_battery">Battery and background survival</string>
+    <string name="health_data">Background data (Data Saver)</string>
+    <string name="health_oem">On Honor / MagicOS, allow manual launch and background activity in App launch settings if sync is delayed.</string>
+    <string name="health_unavailable">Could not check or update folder access. Try again.</string>
+    <string name="health_folder_missing">Folder unavailable or required read/write permission missing</string>
+    <string name="health_reselect">Re-select folder</string>
+    <string name="health_settings_unavailable">Open Android app settings to update this permission.</string>
+    <string name="config_export">Export Sync Config (JSON)</string>
+    <string name="config_import">Import Sync Config (JSON)</string>
+    <string name="config_exported">Sync configuration exported.</string>
+    <string name="config_summary">Add %1$d cloud pairs and %2$d LAN pairs? Imported pairs require folder and account or PC pairing setup before syncing. Existing pairs are kept.</string>
+    <string name="config_apply">Import pairs</string>
+    <string name="config_error">Could not complete configuration transfer. Check the file and try again. Some pairs may have been imported; check the list before retrying.</string>
+    <string name="config_imported">Configuration imported. Re-select each local folder and connect its cloud account, or re-pair the PC. Cloud pairs are disabled until setup is complete.</string>
 </resources>
