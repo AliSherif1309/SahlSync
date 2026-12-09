@@ -3,6 +3,7 @@ name: PC app
 
 on:
   pull_request:
+    branches: [main]
     paths: [desktop/**, app/**, .github/workflows/pc.yml]
   push:
     branches: [main]
@@ -15,7 +16,7 @@ on:
         default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -39,9 +40,20 @@ jobs:
         with:
           name: SahlSyncPC
           path: dist/SahlSyncPC.exe
+  publish:
+    if: github.event_name != 'pull_request' && inputs.release != ''
+    needs: windows
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SahlSyncPC
+          path: dist
       - name: Attach to release
-        if: inputs.release != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v${{ inputs.release }}" dist/SahlSyncPC.exe --clobber
+          RELEASE_VERSION: ${{ inputs.release }}
+        run: gh release upload "v$env:RELEASE_VERSION" dist/SahlSyncPC.exe --clobber --repo "${{ github.repository }}"

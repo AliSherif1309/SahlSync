@@ -25,6 +25,7 @@ public final class MainActivity extends Activity {
  private final ScrollView[] tabPages=new ScrollView[4];
  private int activeTab=0;
  private TextView status,history,lanSummary,settingsStatus;
+ private LinearLayout unionRow;
  private Button connectButton,connectGoogleButton,disconnectButton;
  private final List<Runnable> unwatch=new ArrayList<>();
  private final android.content.SharedPreferences.OnSharedPreferenceChangeListener historyListener=(prefs,key)->{if("historyVersion".equals(key)||"history".equals(key))runOnUiThread(this::refreshHistory);};
@@ -45,9 +46,9 @@ public final class MainActivity extends Activity {
    if(!Store.prefs(this).getBoolean("setupSeen",false))showBackgroundSetup();
    else offerBackgroundSetupForExistingSchedules();
   }
-  if(Auth.configured())io.execute(()->{try{IMultipleAccountPublicClientApplication app=Auth.open(getApplicationContext());runOnUiThread(()->{auth=app;loadAccount();});}catch(Exception e){runOnUiThread(()->{updateAccountStatus();});}});
+  if(Auth.configured())io.execute(()->{try{IMultipleAccountPublicClientApplication app=Auth.open(getApplicationContext());runOnUiThread(()->{if(isDestroyed()||isFinishing()||io.isShutdown())return;auth=app;loadAccount();});}catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&!isFinishing())updateAccountStatus();});}});
  }
- @Override protected void onResume(){super.onResume();refreshHealth();BackupNotifications.refreshStatus(this);googleAccounts=GoogleAuth.accounts(this);refreshAccountsTab();refreshSettingsStatus();if(auth!=null)loadAccount();
+ @Override protected void onResume(){super.onResume();refreshHealth();BackupNotifications.refreshStatus(this);googleAccounts=GoogleAuth.accounts(this);refreshAccountsTab();refreshSettingsStatus();refreshUnion();if(auth!=null)loadAccount();
   UpdateCheckReceiver.schedule(this);if(!updateCheckedThisRun){updateCheckedThisRun=true;checkForUpdates(null);}}
  private void offerBackgroundSetupForExistingSchedules(){
   if(backgroundAllowed()||Store.prefs(this).getBoolean("backgroundSetupOffered",false))return;
@@ -247,6 +248,7 @@ public final class MainActivity extends Activity {
  }
 
  private void loadAccount(){
+  if(isDestroyed()||isFinishing()||io.isShutdown())return;
   googleAccounts=GoogleAuth.accounts(this);
   IMultipleAccountPublicClientApplication session=auth;
   if(session==null){refreshAccountsTab();return;}
@@ -431,6 +433,15 @@ public final class MainActivity extends Activity {
   updateCard.addView(updates);
   refreshSettingsStatus();
 
+  LinearLayout unionCard=card(settingsCol,getString(R.string.union_title));
+  HorizontalScrollView unionScroll=new HorizontalScrollView(this);
+  unionScroll.setHorizontalScrollBarEnabled(false);
+  unionRow=new LinearLayout(this);
+  unionRow.setOrientation(LinearLayout.HORIZONTAL);
+  unionScroll.addView(unionRow);
+  unionCard.addView(unionScroll);
+  refreshUnion();
+
   // Bottom tab bar
   tabBar=new LinearLayout(this);
   tabBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -446,6 +457,11 @@ public final class MainActivity extends Activity {
   SahlTheme.applySystemBarAppearance(this);
   selectTab(activeTab);
   Tr.tree(this,root);
+ }
+
+ private void refreshUnion(){
+  if(unionRow==null)return;
+  SahlUnion.render(this,unionRow);
  }
 
  private void selectTab(int index){

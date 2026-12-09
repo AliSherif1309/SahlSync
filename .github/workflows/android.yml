@@ -3,6 +3,7 @@ on:
  push:
   branches: [main]
  pull_request:
+  branches: [main]
 permissions:
  contents: read
 concurrency:
@@ -24,6 +25,7 @@ jobs:
      with:
       gradle-version: '9.5.0'
    - name: Thmanyah font (packed scrambled when FONT_KEY is set)
+     if: github.event_name != 'pull_request'
      env:
       FONT_KEY: ${{ secrets.FONT_KEY }}
      run: python3 tools/pack_fonts.py

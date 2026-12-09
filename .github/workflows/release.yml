@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -140,7 +140,7 @@ jobs:
 
   pc:
     needs: release
-    if: needs.release.outputs.publish == 'true'
+    if: github.event_name != 'pull_request' && needs.release.outputs.publish == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/pc.yml
