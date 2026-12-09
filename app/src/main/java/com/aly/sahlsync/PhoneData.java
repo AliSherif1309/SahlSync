@@ -22,6 +22,9 @@ import org.json.*;
  * and data/ (MMS attachments). SMS lines are plain column maps, so SMS from similar backup apps import too.
  */
 final class PhoneData {
+ static final int MAX_ZIP_ENTRIES=20000,MAX_APP_LIST_BYTES=4*1024*1024,MAX_APPS=10000;
+ static final long MAX_RESTORE_BYTES=512L*1024*1024,MAX_ENTRY_BYTES=64L*1024*1024;
+ static final int MAX_LINE_CHARS=1024*1024;
  static final String MESSAGES_PREFIX="sahl-messages-",APPS_PREFIX="sahl-apps-";
  private static final String[] SMS_COLUMNS={"address","body","date","date_sent","read","seen","status","type","subject",
   "service_center","protocol","locked","error_code","reply_path_present"};
@@ -45,7 +48,8 @@ final class PhoneData {
  // ---------------------------------------------------------------- export: messages + calls
 
  String exportMessages(DocumentFile folder,boolean sms,boolean calls)throws Exception{
-  DocumentFile out=folder.createFile("application/zip",MESSAGES_PREFIX+stamp()+".zip");
+  cleanExportStages(folder);
+  DocumentFile out=folder.createFile("application/zip","sahl-phone-staging-"+UUID.randomUUID());
   if(out==null)throw new IOException("Could not create the backup file in the chosen folder.");
   int smsCount=0,mmsCount=0,callCount=0;
   List<Long> attachments=new ArrayList<>();
@@ -111,6 +115,7 @@ final class PhoneData {
     .put("sms",smsCount).put("mms",mmsCount).put("calls",callCount).toString(1).getBytes(StandardCharsets.UTF_8));
    zip.closeEntry();
   }catch(Exception error){out.delete();throw error;}
+  if(!out.renameTo(MESSAGES_PREFIX+stamp()+".zip")){out.delete();throw new IOException("Could not publish backup atomically.");}
   return smsCount+" SMS, "+mmsCount+" MMS, "+callCount+" calls saved to "+out.getName();
  }
 
@@ -131,8 +136,7 @@ final class PhoneData {
 
  /** Needs Sahl Sync to be the default SMS app (Android rule) for messages; calls only need the call-log permission. */
  String importMessages(Uri backup,boolean messages,boolean calls)throws Exception{
-  File work=new File(context.getCacheDir(),"restore");
-  deleteTree(work);work.mkdirs();
+  File work=java.nio.file.Files.createTempDirectory(context.getCacheDir().toPath(),"phone-restore-").toFile();
   try{
    unzip(backup,work);
    int sms=0,mms=0,callCount=0,skipped=0;
@@ -143,7 +147,7 @@ final class PhoneData {
     List<ContentValues> batch=new ArrayList<>();
     try(BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(list),StandardCharsets.UTF_8))){
      String line;
-     while((line=in.readLine())!=null){
+     while((line=boundedLine(in))!=null){
       BackupCancellation.check();
       if(line.trim().isEmpty())continue;
       JSONObject item=new JSONObject(line);
@@ -168,7 +172,7 @@ final class PhoneData {
     List<ContentValues> batch=new ArrayList<>();
     try(BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(callList),StandardCharsets.UTF_8))){
      String line;
-     while((line=in.readLine())!=null){
+     while((line=boundedLine(in))!=null){
       BackupCancellation.check();
       if(line.trim().isEmpty())continue;
       JSONObject item=new JSONObject(line);
@@ -234,6 +238,7 @@ final class PhoneData {
    String file=part.optString("__file");
    if(inserted!=null&&!file.isEmpty()){
     File data=new File(work,file);
+    if(!data.getCanonicalPath().startsWith(work.getCanonicalPath()+File.separator))throw new IOException("Unsafe attachment path.");
     if(data.isFile())try(InputStream in=new FileInputStream(data);OutputStream out=resolver.openOutputStream(inserted)){
      if(out!=null){byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1)out.write(buffer,0,n);}
     }
@@ -254,17 +259,38 @@ final class PhoneData {
  }
 
  private void unzip(Uri backup,File target)throws IOException{
+  try(InputStream in=resolver.openInputStream(backup)){unzip(in,target,MAX_ZIP_ENTRIES,MAX_ENTRY_BYTES,MAX_RESTORE_BYTES);}
+ }
+ static void unzip(InputStream input,File target,int maxEntries,long maxEntry,long maxTotal)throws IOException{
+  if(input==null)throw new IOException("Could not open backup");
   String root=target.getCanonicalPath()+File.separator;
-  try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(resolver.openInputStream(backup)))){
+  Set<String> seen=new HashSet<>();int entries=0;long total=0;
+  try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(input))){
    ZipEntry entry;byte[] buffer=new byte[65536];
    while((entry=zip.getNextEntry())!=null){
-    File file=new File(target,entry.getName());
-    if(!file.getCanonicalPath().startsWith(root))throw new IOException("Unsafe backup file.");
-    if(entry.isDirectory()){file.mkdirs();continue;}
-    file.getParentFile().mkdirs();
-    try(OutputStream out=new FileOutputStream(file)){int n;while((n=zip.read(buffer))!=-1)out.write(buffer,0,n);}
+    BackupCancellation.check();
+    if(++entries>maxEntries)throw new IOException("Backup contains too many entries.");
+    File file=new File(target,entry.getName());String path=file.getCanonicalPath();
+    if(!path.startsWith(root)||!seen.add(path))throw new IOException("Unsafe or duplicate backup entry.");
+    if(entry.isDirectory()){if(zip.read()!=-1)throw new IOException("Directory entry contains data.");file.mkdirs();continue;}
+    file.getParentFile().mkdirs();long size=0;
+    try(OutputStream out=new FileOutputStream(file)){
+     int n;while((n=zip.read(buffer))!=-1){
+      BackupCancellation.check();size+=n;total+=n;
+      if(size>maxEntry||total>maxTotal)throw new IOException("Backup exceeds restore size limits.");
+      out.write(buffer,0,n);
+     }
+    }
    }
   }
+ }
+ static String boundedLine(Reader in)throws IOException{
+  StringBuilder line=new StringBuilder();int ch;
+  while((ch=in.read())!=-1&&ch!='\n'){
+   if(line.length()>=MAX_LINE_CHARS)throw new IOException("Backup record is too large.");
+   line.append((char)ch);
+  }
+  return ch==-1&&line.length()==0?null:line.toString();
  }
 
  private static void deleteTree(File file){
@@ -300,6 +326,7 @@ final class PhoneData {
  }
 
  String exportApps(DocumentFile folder,boolean apks)throws Exception{
+  cleanExportStages(folder);
   List<App> apps=installedApps();
   String stamp=stamp();
   JSONArray list=new JSONArray();
@@ -319,6 +346,7 @@ final class PhoneData {
   if(apks){
    DocumentFile apkFolder=folder.findFile("APKs");
    if(apkFolder==null)apkFolder=folder.createDirectory("APKs");
+   if(apkFolder!=null)cleanExportStages(apkFolder);
    PackageManager pm=context.getPackageManager();
    for(App app:apps){
     BackupCancellation.check();
@@ -329,15 +357,24 @@ final class PhoneData {
     DocumentFile old=apkFolder.findFile(base+(info.splitSourceDirs==null?".apk":".apks"));
     if(old!=null){saved++;continue;}   // Same version already saved.
     if(info.splitSourceDirs==null){
-     DocumentFile out=apkFolder.createFile("application/vnd.android.package-archive",base+".apk");
-     if(out!=null)try(InputStream in=new FileInputStream(info.sourceDir);OutputStream o=resolver.openOutputStream(out.getUri())){copy(in,o);saved++;}
+     DocumentFile out=apkFolder.createFile("application/vnd.android.package-archive","sahl-phone-staging-"+UUID.randomUUID());
+     if(out==null)throw new IOException("Could not create APK staging file");
+     try{
+      try(InputStream in=new FileInputStream(info.sourceDir);OutputStream o=resolver.openOutputStream(out.getUri())){copy(in,o);}
+      if(!out.renameTo(base+".apk"))throw new IOException("Could not publish APK atomically.");
+      saved++;
+     }catch(Exception error){out.delete();throw error;}
     }else{
-     DocumentFile out=apkFolder.createFile("application/octet-stream",base+".apks");
-     if(out!=null)try(ZipOutputStream zip=new ZipOutputStream(resolver.openOutputStream(out.getUri()))){
+     DocumentFile out=apkFolder.createFile("application/octet-stream","sahl-phone-staging-"+UUID.randomUUID());
+     if(out==null)throw new IOException("Could not create APK staging file");
+     try{
+     try(ZipOutputStream zip=new ZipOutputStream(resolver.openOutputStream(out.getUri()))){
       List<String> files=new ArrayList<>();files.add(info.sourceDir);files.addAll(Arrays.asList(info.splitSourceDirs));
       for(String path:files){zip.putNextEntry(new ZipEntry(new File(path).getName()));try(InputStream in=new FileInputStream(path)){copy(in,zip);}zip.closeEntry();}
-      saved++;
      }
+     if(!out.renameTo(base+".apks"))throw new IOException("Could not publish APK atomically.");
+     saved++;
+     }catch(Exception error){out.delete();throw error;}
     }
    }
   }
@@ -346,11 +383,10 @@ final class PhoneData {
 
  /** Reads a saved app list and marks which apps are not installed on this phone. */
  List<App> readAppList(Uri file)throws Exception{
-  StringBuilder text=new StringBuilder();
-  try(BufferedReader in=new BufferedReader(new InputStreamReader(resolver.openInputStream(file),StandardCharsets.UTF_8))){
-   String line;while((line=in.readLine())!=null)text.append(line).append('\n');
-  }
-  JSONArray list=new JSONObject(text.toString()).getJSONArray("apps");
+  String text;
+  try(InputStream in=resolver.openInputStream(file)){text=readAppListText(in);}
+  JSONArray list=new JSONObject(text).getJSONArray("apps");
+  if(list.length()>MAX_APPS)throw new IOException("App list has too many entries.");
   PackageManager pm=context.getPackageManager();
   List<App> apps=new ArrayList<>();
   for(int i=0;i<list.length();i++){
@@ -360,6 +396,16 @@ final class PhoneData {
    apps.add(new App(a.optString("name"),a.getString("package"),a.optString("version"),a.optString("installer"),installed));
   }
   return apps;
+ }
+
+ static String readAppListText(InputStream in)throws IOException{
+  if(in==null)throw new IOException("Could not open app list");
+  ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;
+  while((n=in.read(buffer))!=-1){
+   if(bytes.size()+n>MAX_APP_LIST_BYTES)throw new IOException("App list is too large.");
+   bytes.write(buffer,0,n);
+  }
+  return new String(bytes.toByteArray(),StandardCharsets.UTF_8);
  }
 
  private void write(DocumentFile folder,String mime,String name,String text)throws IOException{
@@ -378,6 +424,15 @@ final class PhoneData {
   for(DocumentFile f:files){
    String name=f.getName();String stamp=name.substring(prefix.length(),Math.min(name.length(),prefix.length()+16));
    if(kept.size()<keep||kept.contains(stamp))kept.add(stamp);else f.delete();
+  }
+ }
+
+ private static void cleanExportStages(DocumentFile folder){
+  long now=System.currentTimeMillis();
+  for(DocumentFile file:folder.listFiles()){
+   String name=file.getName();
+   if(file.isFile()&&name!=null&&name.matches("sahl-phone-staging-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\\.[a-z]+)?")
+    &&file.lastModified()>0&&now-file.lastModified()>FolderSync.TEMP_MAX_AGE)file.delete();
   }
  }
 

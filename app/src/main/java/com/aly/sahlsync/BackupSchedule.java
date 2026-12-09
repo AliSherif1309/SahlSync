@@ -25,7 +25,22 @@ final class BackupSchedule {
   return new Operation[]{manager.cancelUniqueWork("scheduled-"+id),manager.cancelAllWorkByTag(tag(id))};
  }
 
+ static void reconcile(Context context,JSONObject pair)throws Exception{
+  if(!pair.optBoolean("enabled",true))return;
+  if(pair.optBoolean("daily")){restore(context,pair);return;}
+  String generation=pair.optString("scheduleGeneration");
+  if(generation.isEmpty())return;
+  for(WorkInfo work:WorkManager.getInstance(context).getWorkInfosByTag(tag(pair.optString("id"))).get()){
+   if(!work.getTags().contains(generation))continue;
+   if(!work.getState().isFinished())return;
+   // A completed one-off schedule must not run again after every reboot.
+   if(pair.optLong("scheduleInterval")==0&&pair.optInt("scheduleDays")==0&&work.getState()==WorkInfo.State.SUCCEEDED)return;
+  }
+  restore(context,pair);
+ }
+
  static void restore(Context context,JSONObject pair)throws Exception{
+  if(!pair.optBoolean("enabled",true))return;
   if(pair.optBoolean("daily")){
    BackupWorker.enqueue(context,pair,true);
    return;
@@ -36,7 +51,7 @@ final class BackupSchedule {
   int days=pair.optInt("scheduleDays");
   long due=interval>0?now+interval:days==0?pair.optLong("scheduleDate")
    :next(Instant.ofEpochMilli(now),ZoneId.systemDefault(),pair.getInt("scheduleHour"),pair.getInt("scheduleMinute"),days);
-  if(due>now)enqueue(context,pair,due).getResult().get();
+  enqueue(context,pair,Math.max(now,due)).getResult().get();
  }
 
  static Operation enqueue(Context context,JSONObject pair,long due){

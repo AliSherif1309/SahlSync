@@ -1,12 +1,12 @@
 name: PC app
-# Validate the Windows companion for release, UI, and localization changes.
+# Validate the Windows companion for Android and desktop sync changes.
 
 on:
   pull_request:
-    paths: [desktop/**, .github/workflows/pc.yml]
+    paths: [desktop/**, app/**, .github/workflows/pc.yml]
   push:
     branches: [main]
-    paths: [desktop/**, .github/workflows/pc.yml]
+    paths: [desktop/**, app/**, .github/workflows/pc.yml]
   workflow_dispatch:
   workflow_call:
     inputs:

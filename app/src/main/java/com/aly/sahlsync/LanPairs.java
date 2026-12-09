@@ -11,7 +11,25 @@ import org.json.JSONObject;
 
 final class LanPairs {
  private final SharedPreferences settings;
- LanPairs(SharedPreferences settings){this.settings=settings;}
+ interface Codec { byte[] encrypt(byte[] plain)throws Exception; byte[] decrypt(byte[] raw)throws Exception; }
+ private final Codec codec;
+ LanPairs(SharedPreferences settings,Codec codec){this.settings=settings;this.codec=codec;}
+ LanPairs(SharedPreferences settings){this(settings,null);}
+ static Codec credentialCodec(javax.crypto.SecretKey key){return new Codec(){
+  public byte[] encrypt(byte[] plain)throws Exception{
+   javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+   cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,key);
+   byte[] data=cipher.doFinal(plain),raw=new byte[12+data.length];
+   System.arraycopy(cipher.getIV(),0,raw,0,12);System.arraycopy(data,0,raw,12,data.length);return raw;
+  }
+  public byte[] decrypt(byte[] raw)throws Exception{
+   if(raw.length<28)throw new java.io.IOException("Invalid encrypted LAN credentials");
+   javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+   cipher.init(javax.crypto.Cipher.DECRYPT_MODE,key,new javax.crypto.spec.GCMParameterSpec(128,raw,0,12));
+   return cipher.doFinal(raw,12,raw.length-12);
+  }
+ };}
+ private Codec codec()throws Exception{return codec!=null?codec:credentialCodec(GoogleAuth.storageKey("sahl_sync_lan_credentials"));}
  static LanPairs open(Context context){return new LanPairs(context.getSharedPreferences("lan-sync",Context.MODE_PRIVATE));}
 
  static final class Pair {
@@ -40,7 +58,12 @@ final class LanPairs {
  List<Pair> list()throws JSONException{
   synchronized(LanPairs.class){
    List<Pair> pairs=new ArrayList<>();
-   String stored=settings.getString("folderPairs",null);
+   String stored;
+   String secure=settings.getString("folderPairsEncrypted",null);
+   boolean migrate=secure==null||settings.contains("folderPairs")||settings.contains("code");
+   try{
+    stored=secure!=null?new String(codec().decrypt(java.util.Base64.getDecoder().decode(secure)),java.nio.charset.StandardCharsets.UTF_8):settings.getString("folderPairs",null);
+   }catch(Exception error){throw new JSONException("Could not decrypt LAN credentials; stored data has been kept.");}
    if(stored==null){
     Pair first=new Pair(UUID.randomUUID().toString(),"Folder pair 1");
     first.code=settings.getString("code","");
@@ -62,6 +85,7 @@ final class LanPairs {
     pair.autoMinutes=value.optInt("autoMinutes");pair.autoTime=value.optInt("autoTime",-1);pair.deletions=value.optBoolean("deletions",true);pair.autoCharging=value.optBoolean("autoCharging");
     pairs.add(pair);
    }
+   if(migrate)save(pairs);
    return pairs;
   }
  }
@@ -120,7 +144,12 @@ final class LanPairs {
    .put("code",p.code).put("tree",p.tree).put("mode",p.mode).put("result",p.result)
    .put("archiveKey",p.archiveKey).put("legacyArchive",p.legacyArchive).put("lastCompleted",p.lastCompleted)
    .put("autoMinutes",p.autoMinutes).put("autoTime",p.autoTime).put("deletions",p.deletions).put("autoCharging",p.autoCharging));
-  if(!settings.edit().putString("folderPairs",items.toString()).commit())
-   throw new JSONException("Could not save Wi-Fi folder pairs");
+  try{
+   byte[] raw=codec().encrypt(items.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+   // SharedPreferences commits its XML via AtomicFile. Ciphertext publication and
+   // removal of both legacy plaintext formats therefore form one atomic update.
+   if(!settings.edit().putString("folderPairsEncrypted",java.util.Base64.getEncoder().encodeToString(raw))
+    .remove("folderPairs").remove("code").commit())throw new java.io.IOException("Could not commit LAN credentials");
+  }catch(Exception error){throw new JSONException("Could not securely save LAN credentials; stored data has been kept.");}
  }
 }

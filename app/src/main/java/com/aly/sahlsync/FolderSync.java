@@ -43,7 +43,58 @@ final class FolderSync {
   return false;
  }
 
+ static final int RECOVERY_KEEP=10;
+ static final long TEMP_MAX_AGE=24L*60*60*1000;
+ private static final String UUID_PATTERN="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+ static String recoveryName(String name){
+  return name!=null&&name.matches(HISTORY_PREFIX+UUID_PATTERN+"-.+")?name.substring(HISTORY_PREFIX.length()+37):null;
+ }
+ static boolean staleStage(String name,long modified,long now){
+  return name!=null&&name.matches(TEMP_PREFIX+UUID_PATTERN)&&modified>0&&now-modified>TEMP_MAX_AGE;
+ }
+ static void cleanCache(File cache,String... prefixes){
+  File[] files=cache.listFiles();if(files==null)return;
+  long now=System.currentTimeMillis();
+  for(File file:files)for(String prefix:prefixes)
+   if(file.isFile()&&file.getName().matches(java.util.regex.Pattern.quote(prefix)+"[0-9]+\\.tmp")&&file.lastModified()>0&&now-file.lastModified()>TEMP_MAX_AGE)file.delete();
+ }
+ // Only generated, UUID-qualified names are eligible; keep the newest recovery copies.
+ static void maintainRecovery(Context context,Uri parent)throws IOException{
+  List<DocumentFile> files=new ArrayList<>();
+  Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(parent,DocumentsContract.getDocumentId(parent));
+  try(android.database.Cursor rows=context.getContentResolver().query(children,new String[]{Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_LAST_MODIFIED},null,null,null)){
+   if(!completeListing(rows))throw new IOException("Cannot list recovery files");
+   int count=0;long now=System.currentTimeMillis();
+   while(rows.moveToNext()){
+    BackupCancellation.check();
+    if(++count>100000)throw new IOException("Too many recovery-folder entries");
+    String name=rows.getString(1);
+    if(Document.MIME_TYPE_DIR.equals(rows.getString(2)))continue;
+    if(recoveryName(name)!=null||staleStage(name,rows.getLong(3),now))
+     files.add(DocumentFile.fromSingleUri(context,DocumentsContract.buildDocumentUriUsingTree(parent,rows.getString(0))));
+   }
+  }
+  maintainRecovery(files.toArray(new DocumentFile[0]));
+ }
+ static void maintainRecovery(DocumentFile[] children){
+  Map<String,List<DocumentFile>> groups=new HashMap<>();
+
+  long now=System.currentTimeMillis();
+  for(DocumentFile file:children){
+   if(!file.isFile())continue;
+   String name=file.getName(),original=recoveryName(name);
+   if(staleStage(name,file.lastModified(),now)){file.delete();continue;}
+   if(original!=null)groups.computeIfAbsent(original,k->new ArrayList<>()).add(file);
+  }
+  for(Map.Entry<String,List<DocumentFile>> entry:groups.entrySet()){
+   List<DocumentFile> files=entry.getValue();
+   files.sort(Comparator.comparingLong(DocumentFile::lastModified).reversed().thenComparing(f->String.valueOf(f.getName())));
+   for(int i=RECOVERY_KEEP;i<files.size();i++)files.get(i).delete();
+  }
+ }
+
  void run(Uri tree)throws Exception{
+  cleanCache(context.getCacheDir(),"sync-phone-","sync-cloud-","sync-deleted-");
   if(direction!=SyncDirection.UPLOAD&&!writable(resolver,tree))
    throw new IOException("Allow write access to this phone folder in backup settings");
   DocumentFile root=DocumentFile.fromTreeUri(context,tree);
@@ -99,6 +150,7 @@ final class FolderSync {
 
  private void walk(Uri parent,String remoteFolderId,String path,int depth)throws Exception{
   if(depth>32){conflict(path,"Folder nesting is too deep; skipped.");return;}
+  if(writable(resolver,Uri.parse(pair.local)))maintainRecovery(context,parent);
   Map<String,Local> local=localChildren(parent);
   Map<String,CloudDrive.RemoteItem> cloud=new LinkedHashMap<>();
   for(CloudDrive.RemoteItem row:drive.children(remoteFolderId)){
@@ -180,7 +232,7 @@ final class FolderSync {
   }
   switch(pair.syncDeletions?direction.deletion(phone!=null,cloud!=null,receipt!=null,phoneUnchanged,cloudUnchanged):SyncDirection.Deletion.NONE){
    case DELETE_CLOUD: deleteCloud(remoteFolderId,name,path,cloud,receipt);return;
-   case DELETE_PHONE: deletePhone(remoteFolderId,name,path,phone);return;
+   case DELETE_PHONE: deletePhone(remoteFolderId,name,path,phone);maintainRecovery(context,parent);return;
    default: break;
   }
   if(receipt!=null&&(phone==null)!=(cloud==null)&&direction==SyncDirection.NEWEST)
@@ -462,6 +514,7 @@ final class FolderSync {
     }
     throw error;
    }
+   maintainRecovery(context,parent);
    if(previous!=null)Store.history(context,pairId,path+": previous phone copy saved as "+previous+".");
    Local stored=localChildren(parent).get(key(name));
    remember(path,name,remote,hash,stored==null?0:stored.modified);

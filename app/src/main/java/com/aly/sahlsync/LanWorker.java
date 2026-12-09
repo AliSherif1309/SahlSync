@@ -72,15 +72,18 @@ public final class LanWorker extends Worker {
    WorkManager.getInstance(context).createCancelPendingIntent(getId()));
  }
 
- private long lastUpdate;
+ private boolean foregroundAttempted;
+ private void promote()throws InterruptedException{
+  if(foregroundAttempted)return;
+  foregroundAttempted=true;
+  try{setForegroundAsync(getForegroundInfo()).get();}
+  catch(java.util.concurrent.ExecutionException|IllegalStateException|SecurityException error){
+   android.util.Log.w("SahlSync","LAN foreground promotion rejected; continuing as scheduled work.",error);
+  }
+ }
  private void show(Context context,String title,String text){
-  setProgressAsync(new Data.Builder().putString("label",title+"\n"+Tr.t(context,text)).build());
-  if(System.currentTimeMillis()-lastUpdate<1000)return;
-  lastUpdate=System.currentTimeMillis();
-  try{
-   setForegroundAsync(BackupNotifications.lanRunning(context,0x2A11,Tr.t(context,"Syncing with PC: ")+title,Tr.t(context,text),
-    LanFolderSync.done,LanFolderSync.todo,WorkManager.getInstance(context).createCancelPendingIntent(getId())));
-  }catch(Exception ignored){/* Notification is optional; the sync continues. */}
+  String label=title+"\n"+Tr.t(context,text);
+  setProgressAsync(new Data.Builder().putString("label",label.length()>1500?label.substring(0,1500):label).build());
  }
 
  @NonNull @Override public Result doWork(){
@@ -106,7 +109,7 @@ public final class LanWorker extends Worker {
      if(start<0)continue;
      LanRunner.Outcome outcome=LanRunner.Outcome.TERMINAL;
      try{
-      lastUpdate=0;show(context,pair.name,"Starting…");
+      promote();show(context,pair.name,"Starting…");
       outcome=LanRunner.run(context,pairs,pair,label->show(context,pair.name,label),getRunAttemptCount());
      }finally{
       if(!isStopped())FolderChangeWork.finish(context,target,start,outcome==LanRunner.Outcome.SUCCESS);

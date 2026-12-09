@@ -7,6 +7,13 @@ import android.content.*;
 public final class UpdateCheckReceiver extends BroadcastReceiver {
  private static final int REQUEST=4501;
 
+ static void rearm(Context context){
+  Intent intent=new Intent(context,UpdateCheckReceiver.class);
+  PendingIntent pending=PendingIntent.getBroadcast(context,REQUEST,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_NO_CREATE);
+  if(pending!=null){context.getSystemService(AlarmManager.class).cancel(pending);pending.cancel();}
+  schedule(context);
+ }
+
  static void schedule(Context context){
   Intent intent=new Intent(context,UpdateCheckReceiver.class);
   if(PendingIntent.getBroadcast(context,REQUEST,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_NO_CREATE)!=null)return;

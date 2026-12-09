@@ -230,12 +230,14 @@ final class GoogleAuth {
   }
  }
 
- private static SecretKey secretKey()throws Exception{
+ private static SecretKey secretKey()throws Exception{return storageKey(KEY_ALIAS);}
+
+ static synchronized SecretKey storageKey(String alias)throws Exception{
   KeyStore ks=KeyStore.getInstance("AndroidKeyStore");
   ks.load(null);
-  if(ks.containsAlias(KEY_ALIAS))return (SecretKey)ks.getKey(KEY_ALIAS,null);
+  if(ks.containsAlias(alias))return (SecretKey)ks.getKey(alias,null);
   KeyGenerator gen=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
-  gen.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+  gen.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
    .setKeySize(256)

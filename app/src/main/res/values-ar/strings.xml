@@ -135,4 +135,6 @@
  <string name="schedule_android_delay">قد يبدأ أندرويد المزامنة بعد الوقت المحدد حسب البطارية والشبكة.</string>
  <string name="schedule_select_day">اختر يومًا واحدًا على الأقل.</string>
  <string name="schedule_future">اختر تاريخًا ووقتًا في المستقبل.</string>
+ <string name="phone_folder_grant_failed">تعذّر حفظ إذن الوصول إلى المجلد. اختر المجلد مجددًا واسمح بالقراءة والكتابة.</string>
+ <string name="backup_fgs_timeout">أوقف Android النسخ الاحتياطي لبلوغ الحد الزمني للخدمة الأمامية. تم الاحتفاظ بالملفات المكتملة؛ أعد المحاولة عندما يكون التطبيق مفتوحًا.</string>
 </resources>
