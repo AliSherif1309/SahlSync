@@ -149,4 +149,11 @@
     <string name="health_folder_missing">Folder unavailable or required read/write permission missing</string>
     <string name="health_reselect">Re-select folder</string>
     <string name="health_settings_unavailable">Open Android app settings to update this permission.</string>
+    <string name="config_export">Export Sync Config (JSON)</string>
+    <string name="config_import">Import Sync Config (JSON)</string>
+    <string name="config_exported">Sync configuration exported.</string>
+    <string name="config_summary">Add %1$d cloud pairs and %2$d LAN pairs? Imported pairs require folder and account or PC pairing setup before syncing. Existing pairs are kept.</string>
+    <string name="config_apply">Import pairs</string>
+    <string name="config_error">Could not complete configuration transfer. Check the file and try again. Some pairs may have been imported; check the list before retrying.</string>
+    <string name="config_imported">Configuration imported. Re-select each local folder and connect its cloud account, or re-pair the PC. Cloud pairs are disabled until setup is complete.</string>
 </resources>

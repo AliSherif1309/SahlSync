@@ -157,6 +157,45 @@ public final class MainActivity extends Activity {
   if(state!=SyncHealthCheck.GrantStatus.OK)healthForm.addView(SahlTheme.secondary(this,getString(R.string.health_reselect),select));
  }
 
+ private void configDocument(int request,Uri uri){
+  io.execute(()->{
+   try{
+    if(request==71){
+     JSONArray lan=new JSONArray();for(LanPairs.Pair pair:LanPairs.open(this).list())lan.put(new JSONObject().put("name",pair.name).put("mode",pair.mode).put("deletions",pair.deletions).put("autoMinutes",pair.autoMinutes).put("autoTime",pair.autoTime).put("autoCharging",pair.autoCharging));
+     byte[] bytes=SettingsBackup.exportConfig(Store.pairs(this),lan).toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+     try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new java.io.IOException();out.write(bytes);}
+     runOnUiThread(()->message(getString(R.string.config_exported)));return;
+    }
+    java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+    try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
+     if(in==null)throw new java.io.IOException();byte[] block=new byte[8192];int n;
+     while((n=in.read(block))!=-1){if(bytes.size()+n>2097152)throw new java.io.IOException();bytes.write(block,0,n);}
+    }
+    JSONObject config=SettingsBackup.parse(bytes.toString("UTF-8"));
+    runOnUiThread(()->{
+     if(isDestroyed()||isFinishing())return;
+     new SahlTheme.DialogBuilder(this).setTitle(getString(R.string.config_import)).setMessage(getString(R.string.config_summary,config.optJSONArray("cloudPairs").length(),config.optJSONArray("lanPairs").length()))
+      .setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.config_apply),(d,w)->applyConfig(config)).show();
+    });
+   }catch(Exception error){runOnUiThread(()->message(getString(R.string.config_error)));}
+  });
+ }
+ private void applyConfig(JSONObject config){
+  io.execute(()->{
+   try{
+    JSONArray cloud=config.getJSONArray("cloudPairs"),lan=config.getJSONArray("lanPairs");
+    for(int i=0;i<cloud.length();i++){
+     JSONObject pair=new JSONObject(cloud.getJSONObject(i).toString()).put("id",UUID.randomUUID().toString()).put("local","").put("account","").put("accountLabel","").put("enabled",false).put("needsRebinding",true).put("scheduleGeneration","");
+     Store.add(this,pair);
+    }
+    LanPairs pairs=LanPairs.open(this);
+    for(int i=0;i<lan.length();i++){
+     JSONObject value=lan.getJSONObject(i);LanPairs.Pair pair=pairs.add(value.getString("name"));pair.mode=value.getString("mode");pair.deletions=value.optBoolean("deletions",true);pair.autoMinutes=value.optInt("autoMinutes");pair.autoTime=value.optInt("autoTime",-1);pair.autoCharging=value.optBoolean("autoCharging");pairs.update(pair);
+    }
+    runOnUiThread(()->{draw();message(getString(R.string.config_imported));});
+   }catch(Exception error){runOnUiThread(()->message(getString(R.string.config_error)));}
+  });
+ }
  private void saveNotificationOptions(boolean results,boolean pinned){
   Store.prefs(this).edit().putBoolean("backupResults",results).putBoolean("pinnedStatus",pinned).apply();
   BackupNotifications.refreshStatus(this);
@@ -382,6 +421,8 @@ public final class MainActivity extends Activity {
   LinearLayout prefsCard=card(settingsCol,"Settings");
   settingsStatus=SahlTheme.label(this,"",14,SahlTheme.MUTED);prefsCard.addView(settingsStatus);
   prefsCard.addView(SahlTheme.secondary(this,getString(R.string.health_title),this::showBackgroundSetup));
+  prefsCard.addView(SahlTheme.secondary(this,getString(R.string.config_export),()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE,SettingsBackup.FILE_NAME),71)));
+  prefsCard.addView(SahlTheme.secondary(this,getString(R.string.config_import),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json"),72)));
   prefsCard.addView(SahlTheme.secondary(this,"Language / اللغة",this::chooseLanguage));
   LinearLayout updateCard=card(settingsCol,"Version & updates");
   updateCard.addView(SahlTheme.label(this,"Installed version: v"+BuildConfig.VERSION_NAME,14,SahlTheme.MUTED));
@@ -767,6 +808,7 @@ public final class MainActivity extends Activity {
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);
+  if(request==71||request==72){if(result==RESULT_OK&&data!=null&&data.getData()!=null)configDocument(request,data.getData());return;}
   if(request==46){
    String id=healthLanPair;healthLanPair=null;
    if(result==RESULT_OK&&data!=null&&data.getData()!=null&&id!=null)try{

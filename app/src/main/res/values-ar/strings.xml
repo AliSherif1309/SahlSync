@@ -149,4 +149,11 @@
     <string name="health_folder_missing">المجلد غير متاح أو إذن القراءة أو الكتابة المطلوب مفقود</string>
     <string name="health_reselect">إعادة اختيار المجلد</string>
     <string name="health_settings_unavailable">افتح إعدادات التطبيق في أندرويد لتحديث هذا الإذن.</string>
+    <string name="config_export">تصدير إعدادات المزامنة (JSON)</string>
+    <string name="config_import">استيراد إعدادات المزامنة (JSON)</string>
+    <string name="config_exported">تم تصدير إعدادات المزامنة.</string>
+    <string name="config_summary">إضافة %1$d من أزواج السحابة و%2$d من أزواج الشبكة المحلية؟ تتطلب الأزواج المستوردة إعداد المجلد والحساب أو اقتران الكمبيوتر قبل المزامنة. تبقى الأزواج الحالية.</string>
+    <string name="config_apply">استيراد الأزواج</string>
+    <string name="config_error">تعذر إكمال نقل الإعدادات. تحقق من الملف وحاول مجددًا. قد تكون بعض الأزواج قد استوردت؛ تحقق من القائمة قبل إعادة المحاولة.</string>
+    <string name="config_imported">تم استيراد الإعدادات. أعد اختيار كل مجلد محلي وربط حسابه السحابي أو أعد اقتران الكمبيوتر. أزواج السحابة معطلة حتى اكتمال الإعداد.</string>
 </resources>
