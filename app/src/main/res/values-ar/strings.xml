@@ -156,4 +156,19 @@
     <string name="config_apply">استيراد الأزواج</string>
     <string name="config_error">تعذر إكمال نقل الإعدادات. تحقق من الملف وحاول مجددًا. قد تكون بعض الأزواج قد استوردت؛ تحقق من القائمة قبل إعادة المحاولة.</string>
     <string name="config_imported">تم استيراد الإعدادات. أعد اختيار كل مجلد محلي وربط حسابه السحابي أو أعد اقتران الكمبيوتر. أزواج السحابة معطلة حتى اكتمال الإعداد.</string>
+    <string name="union_title">اتحاد سهل</string>
+    <string name="union_empty">لا توجد تطبيقات سهل أخرى مثبتة</string>
+    <string name="union_unavailable">التطبيق غير متاح</string>
+    <string name="union_phone">الهاتف</string>
+    <string name="union_contacts">جهات الاتصال</string>
+    <string name="union_messages">الرسائل</string>
+    <string name="union_camera">الكاميرا</string>
+    <string name="union_gallery">المعرض</string>
+    <string name="union_adhan">الأذان</string>
+    <string name="union_tasks">المهام</string>
+    <string name="union_voice">الصوت</string>
+    <string name="union_tools">الأدوات</string>
+    <string name="union_pdf">المستندات</string>
+    <string name="union_files">الملفات</string>
+    <string name="union_sync">المزامنة</string>
 </resources>
