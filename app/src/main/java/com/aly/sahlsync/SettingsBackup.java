@@ -26,6 +26,7 @@ final class SettingsBackup {
   for(int i=0;i<cloud.length();i++){
    JSONObject p=cloud.getJSONObject(i);required(p,"name");required(p,"provider");required(p,"remote");required(p,"direction");
    if(!java.util.Arrays.asList("upload","download","newest").contains(p.getString("direction")))throw new JSONException("Invalid direction");
+   if(!java.util.Arrays.asList("onedrive","gdrive").contains(p.getString("provider")))throw new JSONException("Invalid provider");
    validate(p,CLOUD);
   }
   for(int i=0;i<lan.length();i++){JSONObject p=lan.getJSONObject(i);required(p,"name");if(!(p.get("mode") instanceof String))throw new JSONException("Invalid mode");validate(p,LAN);}

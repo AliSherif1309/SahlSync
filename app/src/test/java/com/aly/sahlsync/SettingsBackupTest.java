@@ -4,6 +4,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.json.*;
 import static org.junit.Assert.*;
+@org.robolectric.annotation.Config(sdk=28)
 @RunWith(RobolectricTestRunner.class)
 public class SettingsBackupTest {
  @Test public void roundTripAndNoSecrets()throws Exception{

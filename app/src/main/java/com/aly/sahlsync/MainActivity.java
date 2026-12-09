@@ -978,6 +978,7 @@ public final class MainActivity extends Activity {
         if(pair.has(field))updated.put(field,pair.get(field));
        if(!updated.optString("scheduleGeneration").isEmpty())
         updated.put("scheduleGeneration",UUID.randomUUID().toString());
+       if(updated.optBoolean("needsRebinding")&&!updated.optString("local").isEmpty()&&!updated.optString("account").isEmpty())updated.put("enabled",true).put("needsRebinding",false);
        Store.remap(this,updated);
        FolderChangeWork.reset(this,id,false);
        BackupSchedule.restore(this,updated);
