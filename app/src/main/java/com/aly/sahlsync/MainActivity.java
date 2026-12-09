@@ -46,7 +46,7 @@ public final class MainActivity extends Activity {
    if(!Store.prefs(this).getBoolean("setupSeen",false))showBackgroundSetup();
    else offerBackgroundSetupForExistingSchedules();
   }
-  if(Auth.configured())io.execute(()->{try{IMultipleAccountPublicClientApplication app=Auth.open(getApplicationContext());runOnUiThread(()->{auth=app;loadAccount();});}catch(Exception e){runOnUiThread(()->{updateAccountStatus();});}});
+  if(Auth.configured())io.execute(()->{try{IMultipleAccountPublicClientApplication app=Auth.open(getApplicationContext());runOnUiThread(()->{if(isDestroyed()||isFinishing()||io.isShutdown())return;auth=app;loadAccount();});}catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&!isFinishing())updateAccountStatus();});}});
  }
  @Override protected void onResume(){super.onResume();refreshHealth();BackupNotifications.refreshStatus(this);googleAccounts=GoogleAuth.accounts(this);refreshAccountsTab();refreshSettingsStatus();refreshUnion();if(auth!=null)loadAccount();
   UpdateCheckReceiver.schedule(this);if(!updateCheckedThisRun){updateCheckedThisRun=true;checkForUpdates(null);}}
@@ -248,6 +248,7 @@ public final class MainActivity extends Activity {
  }
 
  private void loadAccount(){
+  if(isDestroyed()||isFinishing()||io.isShutdown())return;
   googleAccounts=GoogleAuth.accounts(this);
   IMultipleAccountPublicClientApplication session=auth;
   if(session==null){refreshAccountsTab();return;}
