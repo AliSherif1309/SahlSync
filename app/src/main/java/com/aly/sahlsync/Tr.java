@@ -104,6 +104,9 @@ final class Tr {
    "Stopped. The next sync continues where it left off.","تم الإيقاف. المزامنة القادمة تكمل من حيث توقفت.","Automatic (phone language)","تلقائي (لغة الهاتف)",
    "Could not save options.","تعذّر حفظ الخيارات.","Could not load Wi-Fi folder pairs.","تعذّر تحميل المجلدات.",
    "Enter the full pairing code shown on your PC.","أدخل رمز الربط كاملًا كما يظهر على الكمبيوتر.","Could not verify the PC. Check Wi-Fi and the pairing code.","تعذّر التحقق من الكمبيوتر. تحقق من الشبكة ورمز الربط.",
+   "Ready","جاهز","Syncing","جارٍ المزامنة","Syncing…","جارٍ المزامنة…","Complete","مكتمل","Attention","تنبيه",
+   "Backup status","حالة النسخ الاحتياطي","Backup in progress","النسخ الاحتياطي قيد التشغيل","Scheduled backup","نسخ احتياطي مجدول","Backup","نسخ احتياطي",
+   "Tap to check your backups","اضغط للتحقق من النسخ الاحتياطي","You can leave Sahl Sync while this backup runs.","يمكنك مغادرة سهل للمزامنة أثناء تشغيل النسخ الاحتياطي.",
   };
   for(int i=0;i<pairs.length;i+=2)AR.put(pairs[i],pairs[i+1]);
  }
