@@ -5,6 +5,8 @@ import static org.junit.Assert.*;
 import org.json.JSONObject;
 import org.junit.Test;
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner.class)
+@org.robolectric.annotation.Config(sdk = 34)
 public final class PcStatusTest {
  @Test public void parsesValidPcStatusPayload() throws Exception {
   String raw = "{"

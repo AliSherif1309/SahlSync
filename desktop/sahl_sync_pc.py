@@ -1,4 +1,4 @@
-"""Sahl Sync for PC (v2.0.0) — Premium Emerald & Gold Cloud + Wi-Fi Sync Suite.
+"""Sahl Sync for PC (v2.0.1) — Premium Emerald & Gold Cloud + Wi-Fi Sync Suite.
 
 Features:
 - Cloud Sync Engine (rclone + OneDrive Files On-Demand auto-dehydration)
@@ -26,7 +26,7 @@ import customtkinter as ctk
 import cloud_engine as ce
 
 APP = "Sahl Sync"
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 STATE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SahlSync"
 SETTINGS = STATE / "pc.json"
 PAIRING = STATE / "pairing.json"

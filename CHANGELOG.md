@@ -1,3 +1,6 @@
+## 2.0.1
+- Fixed Android unit tests in `PcStatusTest` to run under Robolectric so `org.json.JSONObject` tests pass in CI.
+
 ## 2.0.0
 - **Premium Windows Desktop Suite (`SahlSyncPC.exe`):** Redesigned in **customtkinter** with Sahl Emerald & Gold styling, native Windows 11 dark title bar, left sidebar navigation, 4 hero metric cards, live cloud profile cards, dynamic color-coded system tray icon, and framed QR pairing.
 - **PC Cloud Sync Engine (`desktop/cloud_engine.py`):** Multi-stage `rclone` runner (`SEEDING` -> `INIT_BISYNC` -> `BISYNC_ACTIVE` and `ONE_WAY`) with native Win32 OneDrive Files On-Demand placeholder scanning and auto-dehydration, live trace terminal, filter presets (`Standard`, `Obsidian Vault`, `Custom`), and background scheduler.
