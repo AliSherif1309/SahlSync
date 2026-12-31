@@ -35,6 +35,7 @@
   <service android:name="androidx.work.impl.foreground.SystemForegroundService"
    android:foregroundServiceType="dataSync" tools:node="merge" />
   <activity android:name=".LanActivity" android:exported="false" />
+  <activity android:name=".PcMonitorActivity" android:exported="false" />
   <!-- Messages & apps backup. The SMS parts below are required by Android only so Sahl Sync can briefly be the
        default SMS app while restoring messages; new SMS arriving during that time are saved to the inbox. -->
   <activity android:name=".PhoneDataActivity" android:exported="true">

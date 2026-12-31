@@ -1,8 +1,15 @@
-"""Sahl Sync for PC: share Windows folders with the Sahl Sync phone app over home Wi-Fi.
+"""Sahl Sync for PC (v2.0.0) — Premium Emerald & Gold Cloud + Wi-Fi Sync Suite.
 
-Double-click SahlSyncPC.exe, add folders, press Start sharing, then scan the QR code
-from the phone (Sahl Sync > Local Wi-Fi sync > Scan QR from PC).
+Features:
+- Cloud Sync Engine (rclone + OneDrive Files On-Demand auto-dehydration)
+- Live Trace Terminal & per-profile progress cards
+- Phone Wi-Fi LAN Sync (100% compatible with Sahl Sync Android & sahl_sync_lan.py)
+- Optional Google Drive Cloud Heartbeat & Remote Commands for Sahl Sync Android
+- Dynamic system tray icon
 """
+from __future__ import annotations
+
+import ctypes
 import ipaddress
 import json
 import os
@@ -10,23 +17,59 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox
 
-APP = "Sahl Sync for PC"
-VERSION = "1.3.5"
+import customtkinter as ctk
+
+import cloud_engine as ce
+
+APP = "Sahl Sync"
+VERSION = "2.0.0"
 STATE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SahlSync"
 SETTINGS = STATE / "pc.json"
 PAIRING = STATE / "pairing.json"
 STATUS = STATE / "status.json"
 LOG = STATE / "server.log"
-STARTUP = Path(os.environ.get("APPDATA", Path.home())) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Sahl Sync for PC.cmd"
+STARTUP = (
+    Path(os.environ.get("APPDATA", Path.home()))
+    / "Microsoft"
+    / "Windows"
+    / "Start Menu"
+    / "Programs"
+    / "Startup"
+    / "Sahl Sync for PC.cmd"
+)
 
-# Sahl palette (shared with the phone apps)
-BG, PANEL, TEXT, MUTED, GOLD, DARK = "#0E1A24", "#13241F", "#EEF3F1", "#8FA39C", "#E3B85C", "#0B1E1A"
+# Sahl Emerald & Gold palette
+CANVAS = "#081216"
+SIDEBAR = "#0B171B"
+CARD = "#0F1E22"
+CARD_ALT = "#12262B"
+BORDER = "#1C3532"
+TERMINAL = "#060D10"
+TEXT = "#EEF3F1"
+MUTED = "#8FA39C"
+GOLD = "#E3B85C"
+GOLD_HOVER = "#F0CB7A"
+DARK = "#0B1E1A"
+EMERALD = "#1E8A70"
+EMERALD_BRIGHT = "#2ECC71"
+BLUE = "#3B82F6"
+AMBER = "#F59E0B"
+CORAL = "#EF4444"
+
+STATE_COLORS = {
+    "syncing": (BLUE, "#102845", "SYNCING"),
+    "ok": (EMERALD_BRIGHT, "#0F2E22", "OK"),
+    "idle": (EMERALD_BRIGHT, "#0F2E22", "IDLE"),
+    "paused": (AMBER, "#33250B", "PAUSED"),
+    "error": (CORAL, "#3B1518", "ERROR"),
+}
 
 
-def serve(arguments):
+def serve(arguments: list[str]) -> None:
     """Server mode: the same exe runs the Wi-Fi sync server in the background."""
     STATE.mkdir(parents=True, exist_ok=True)
     log = open(LOG, "a", encoding="utf-8")
@@ -34,20 +77,40 @@ def serve(arguments):
     sys.stderr = log
     import sahl_sync_lan
     import traceback
+
     sys.argv = ["sahl_sync_lan"] + arguments
     try:
         sahl_sync_lan.main()
     except BaseException:
-        traceback.print_exc(file=log)   # Logged quietly; the window retries instead of showing an error.
+        traceback.print_exc(file=log)
         log.flush()
         os._exit(1)
 
 
-def private_addresses():
-    found = []
+def apply_dark_title_bar(window) -> None:
+    """Enable native Windows 11 immersive dark title bar via DWM."""
+    if os.name != "nt":
+        return
+    try:
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        val = ctypes.c_int(1)
+        # DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (fallback 19 for older Win10 builds)
+        for attr in (20, 19):
+            res = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, attr, ctypes.byref(val), ctypes.sizeof(val)
+            )
+            if res == 0:
+                break
+    except Exception:
+        pass
+
+
+def private_addresses() -> list[str]:
+    found: list[str] = []
     try:
         probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        probe.connect(("192.168.0.1", 9))  # No packet is sent; this picks the active network.
+        probe.connect(("192.168.0.1", 9))
         found.append(probe.getsockname()[0])
         probe.close()
     except OSError:
@@ -57,7 +120,7 @@ def private_addresses():
             found.append(info[4][0])
     except OSError:
         pass
-    result = []
+    result: list[str] = []
     for address in found:
         try:
             ip = ipaddress.IPv4Address(address)
@@ -68,345 +131,1166 @@ def private_addresses():
     return result
 
 
-def load_settings():
+def load_lan_settings() -> dict:
     try:
         return json.loads(SETTINGS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
-class App:
-    def __init__(self, root, minimized):
-        self.root, self.worker, self.codes = root, None, {}
-        self.settings = load_settings()
-        root.title(APP)
-        root.configure(bg=BG)
-        root.minsize(560, 600)
-        root.protocol("WM_DELETE_WINDOW", self.hide)
+class ProfileDialog(ctk.CTkToplevel):
+    """Sleek Add/Edit modal dialog for a CloudProfile."""
+
+    def __init__(self, parent, profile: ce.CloudProfile | None, on_save):
+        super().__init__(parent)
+        self.on_save = on_save
+        self.editing = profile
+        p = profile or ce.CloudProfile()
+
+        self.title("Edit Cloud Profile" if profile else "Add Cloud Sync Profile")
+        self.geometry("560x660")
+        self.minsize(520, 580)
+        self.configure(fg_color=CANVAS)
+        self.transient(parent)
+        self.grab_set()
+        apply_dark_title_bar(self)
+
+        scroll = ctk.CTkScrollableFrame(self, fg_color=CANVAS)
+        scroll.pack(fill="both", expand=True, padx=18, pady=(16, 8))
+
+        ctk.CTkLabel(
+            scroll,
+            text="Edit Cloud Profile" if profile else "New Cloud Sync Profile",
+            font=ctk.CTkFont("Segoe UI", 20, "bold"),
+            text_color=GOLD,
+        ).pack(anchor="w", pady=(0, 12))
+
+        self.name_var = tk.StringVar(value=p.name)
+        self.local_var = tk.StringVar(value=p.local_path)
+        self.remote_var = tk.StringVar(value=p.remote_path)
+        self.archive_var = tk.StringVar(value=p.archive_remote_path)
+        self.mode_var = tk.StringVar(value="Two-Way" if p.mode == "two_way" else "One-Way")
+        self.dehydrate_var = tk.BooleanVar(value=p.online_only_dehydrate)
+        self.enabled_var = tk.BooleanVar(value=p.enabled)
+        self.batch_var = tk.StringVar(value=str(p.batch_size_gb))
+        self.min_free_var = tk.StringVar(value=str(p.min_free_gb))
+        self.interval_var = tk.StringVar(value=str(p.interval_minutes))
+        self.max_del_var = tk.StringVar(value=str(p.max_delete_percent))
+        preset_map = {"standard": "Standard", "obsidian": "Obsidian Vault", "custom": "Custom"}
+        self.preset_var = tk.StringVar(value=preset_map.get(p.filter_preset, "Standard"))
+
+        self._field(scroll, "Profile Name", self.name_var, "e.g. Work Documents")
+
+        local_row = ctk.CTkFrame(scroll, fg_color="transparent")
+        local_row.pack(fill="x", pady=(6, 2))
+        ctk.CTkLabel(local_row, text="Local Folder", text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12, "bold")).pack(anchor="w")
+        entry_row = ctk.CTkFrame(local_row, fg_color="transparent")
+        entry_row.pack(fill="x", pady=(2, 4))
+        ctk.CTkEntry(
+            entry_row, textvariable=self.local_var, fg_color=CARD, border_color=BORDER, text_color=TEXT, height=34
+        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkButton(
+            entry_row, text="Browse", width=84, height=34, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, command=self._browse_local
+        ).pack(side="right")
+
+        self._field(scroll, "Remote Path (rclone)", self.remote_var, "e.g. gdrive:Work_Hub/Documents")
+        self._field(scroll, "Archive Remote Path (optional)", self.archive_var, "e.g. gdrive:Work_Hub/_Archive/Documents")
+
+        # Switches
+        sw_card = ctk.CTkFrame(scroll, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=12)
+        sw_card.pack(fill="x", pady=8)
+        ctk.CTkSwitch(
+            sw_card, text="Profile Enabled", variable=self.enabled_var, progress_color=EMERALD, text_color=TEXT
+        ).pack(anchor="w", padx=14, pady=(10, 6))
+        ctk.CTkSwitch(
+            sw_card, text="Online-Only Auto-Dehydrate (OneDrive Files On-Demand)",
+            variable=self.dehydrate_var, progress_color=GOLD, text_color=TEXT
+        ).pack(anchor="w", padx=14, pady=(4, 10))
+
+        # Mode & Filter preset
+        opt_row = ctk.CTkFrame(scroll, fg_color="transparent")
+        opt_row.pack(fill="x", pady=6)
+        left = ctk.CTkFrame(opt_row, fg_color="transparent")
+        left.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkLabel(left, text="Sync Mode", text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12, "bold")).pack(anchor="w")
+        ctk.CTkSegmentedButton(
+            left, values=["Two-Way", "One-Way"], variable=self.mode_var,
+            selected_color=GOLD, selected_hover_color=GOLD_HOVER, unselected_color=CARD, text_color=DARK
+        ).pack(fill="x", pady=(4, 0))
+
+        right = ctk.CTkFrame(opt_row, fg_color="transparent")
+        right.pack(side="right", fill="x", expand=True, padx=(8, 0))
+        ctk.CTkLabel(right, text="Filter Preset", text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12, "bold")).pack(anchor="w")
+        ctk.CTkOptionMenu(
+            right, values=["Standard", "Obsidian Vault", "Custom"], variable=self.preset_var,
+            fg_color=CARD, button_color=EMERALD, text_color=TEXT
+        ).pack(fill="x", pady=(4, 0))
+
+        # Numeric grid
+        grid = ctk.CTkFrame(scroll, fg_color="transparent")
+        grid.pack(fill="x", pady=6)
+        for i in range(4):
+            grid.grid_columnconfigure(i, weight=1)
+        self._mini_num(grid, 0, "Batch GB", self.batch_var)
+        self._mini_num(grid, 1, "Min Free GB", self.min_free_var)
+        self._mini_num(grid, 2, "Interval (m)", self.interval_var)
+        self._mini_num(grid, 3, "Max Del %", self.max_del_var)
+
+        ctk.CTkLabel(
+            scroll, text="Custom Filter Rules (one rclone rule per line)", text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11)
+        ).pack(anchor="w", pady=(8, 2))
+        self.custom_box = ctk.CTkTextbox(
+            scroll, height=76, fg_color=TERMINAL, border_color=BORDER, border_width=1, text_color=TEXT,
+            font=ctk.CTkFont("Consolas", 11)
+        )
+        self.custom_box.pack(fill="x", pady=(0, 8))
+        if p.custom_filters:
+            self.custom_box.insert("1.0", "\n".join(p.custom_filters))
+
+        # Footer buttons
+        footer = ctk.CTkFrame(self, fg_color=SIDEBAR, corner_radius=0)
+        footer.pack(fill="x", side="bottom")
+        ctk.CTkButton(
+            footer, text="Cancel", width=110, fg_color=CARD_ALT, hover_color=BORDER, text_color=TEXT,
+            command=self.destroy
+        ).pack(side="right", padx=(8, 18), pady=12)
+        ctk.CTkButton(
+            footer, text="Save Profile", width=140, fg_color=GOLD, hover_color=GOLD_HOVER, text_color=DARK,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"), command=self._save
+        ).pack(side="right", pady=12)
+
+    def _field(self, parent, label: str, var: tk.StringVar, placeholder: str) -> None:
+        ctk.CTkLabel(parent, text=label, text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12, "bold")).pack(
+            anchor="w", pady=(6, 2)
+        )
+        ctk.CTkEntry(
+            parent, textvariable=var, placeholder_text=placeholder, fg_color=CARD,
+            border_color=BORDER, text_color=TEXT, height=34
+        ).pack(fill="x", pady=(0, 2))
+
+    def _mini_num(self, parent, col: int, label: str, var: tk.StringVar) -> None:
+        box = ctk.CTkFrame(parent, fg_color="transparent")
+        box.grid(row=0, column=col, sticky="ew", padx=4)
+        ctk.CTkLabel(box, text=label, text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11)).pack(anchor="w")
+        ctk.CTkEntry(box, textvariable=var, fg_color=CARD, border_color=BORDER, text_color=TEXT, height=32).pack(fill="x")
+
+    def _browse_local(self) -> None:
+        chosen = filedialog.askdirectory(title="Choose local folder", parent=self)
+        if chosen:
+            self.local_var.set(str(Path(chosen)))
+
+    def _save(self) -> None:
+        name = self.name_var.get().strip() or "Cloud Sync"
+        local = self.local_var.get().strip()
+        remote = self.remote_var.get().strip()
+        if not local or not remote:
+            messagebox.showwarning(APP, "Please provide both a Local Folder and a Remote Path.", parent=self)
+            return
+        preset_rev = {"Standard": "standard", "Obsidian Vault": "obsidian", "Custom": "custom"}
+        custom_lines = [
+            line.strip() for line in self.custom_box.get("1.0", "end").splitlines() if line.strip()
+        ]
+        try:
+            batch_gb = int(self.batch_var.get() or 10)
+            min_free = int(self.min_free_var.get() or 25)
+            interval = int(self.interval_var.get() or 30)
+            max_del = int(self.max_del_var.get() or 10)
+        except ValueError:
+            messagebox.showwarning(APP, "Numeric settings must be whole numbers.", parent=self)
+            return
+
+        mode = "two_way" if self.mode_var.get() == "Two-Way" else "one_way"
+        if self.editing:
+            p = ce.CloudProfile.from_dict(self.editing.to_dict())
+        else:
+            p = ce.CloudProfile()
+        p.name = name
+        p.local_path = local
+        p.remote_path = remote
+        p.archive_remote_path = self.archive_var.get().strip()
+        p.mode = mode
+        p.online_only_dehydrate = bool(self.dehydrate_var.get())
+        p.enabled = bool(self.enabled_var.get())
+        p.batch_size_gb = batch_gb
+        p.min_free_gb = min_free
+        p.interval_minutes = interval
+        p.max_delete_percent = max_del
+        p.filter_preset = preset_rev.get(self.preset_var.get(), "standard")
+        p.custom_filters = custom_lines
+        p.normalized()
+        self.on_save(p)
+        self.destroy()
+
+
+class SahlSyncApp(ctk.CTk):
+    def __init__(self, minimized: bool = False):
+        super().__init__()
+        ctk.set_appearance_mode("dark")
+        self.title(f"{APP} v{VERSION}")
+        self.geometry("980x680")
+        self.minsize(860, 580)
+        self.configure(fg_color=CANVAS)
+        self.protocol("WM_DELETE_WINDOW", self.hide)
+        apply_dark_title_bar(self)
+
+        # LAN state
+        self.lan_settings = load_lan_settings()
+        self.lan_worker: subprocess.Popen | None = None
+        self.lan_codes: dict[str, str] = {}
+        self.lan_folders: list[str] = list(self.lan_settings.get("folders", []))
+        self.lan_activity_text = "Idle"
+        self.lan_status_text = "Not sharing"
         self.tray = None
-        style = ttk.Style()
-        style.theme_use("clam")
-        style.configure(".", background=BG, foreground=TEXT, fieldbackground=PANEL)
-        style.configure("TButton", background=PANEL, foreground=TEXT, padding=8)
-        style.configure("Gold.TButton", background=GOLD, foreground=DARK, padding=10)
-        style.map("TButton", background=[("active", "#1C3530")])
-        style.map("Gold.TButton", background=[("active", "#F0CB7A")])
+        self._told_tray = False
+        self._active_page = "dashboard"
+        self._selected_profile_id: str | None = None
+        self._qr_image_ref = None
+        self._refresh_pending = False
 
-        tk.Label(root, text="Sahl Sync for PC", bg=BG, fg=GOLD, font=("Segoe UI", 18, "bold")).pack(anchor="w", padx=20, pady=(16, 0))
-        tk.Label(root, text=f"Share folders with your phone over home Wi-Fi.  v{VERSION}", bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w", padx=20)
+        # Cloud engine
+        self.engine = ce.CloudSyncRunner(on_update=self._schedule_ui_refresh)
+        profiles = self.engine.list_profiles()
+        if profiles:
+            self._selected_profile_id = profiles[0].id
 
-        net = tk.Frame(root, bg=BG)
-        net.pack(fill="x", padx=20, pady=(14, 4))
-        tk.Label(net, text="PC address", bg=BG, fg=TEXT).pack(side="left")
-        self.address = ttk.Combobox(net, width=18, values=private_addresses())
-        self.address.set(self.settings.get("address") or (self.address["values"][0] if self.address["values"] else ""))
-        self.address.pack(side="left", padx=8)
-        tk.Label(net, text="Port", bg=BG, fg=TEXT).pack(side="left")
-        self.port = ttk.Spinbox(net, from_=1024, to=65535, width=7)
-        self.port.set(self.settings.get("port", 8765))
-        self.port.pack(side="left", padx=8)
-        ttk.Button(net, text="Refresh IP", command=self.refresh_ip).pack(side="left", padx=4)
+        # Layout: left sidebar + main container
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
 
-        tk.Label(root, text="Shared folders", bg=BG, fg=TEXT, font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=20, pady=(10, 2))
-        self.folders = tk.Listbox(root, height=5, bg=PANEL, fg=TEXT, selectbackground=GOLD, selectforeground=DARK,
-                                  borderwidth=0, highlightthickness=0, font=("Segoe UI", 10))
-        self.folders.pack(fill="x", padx=20)
-        for folder in self.settings.get("folders", []):
-            self.folders.insert("end", folder)
-        self.folders.bind("<<ListboxSelect>>", lambda _event: self.show_code())
-        buttons = tk.Frame(root, bg=BG)
-        buttons.pack(fill="x", padx=20, pady=6)
-        ttk.Button(buttons, text="Add folder", command=self.add_folder).pack(side="left")
-        ttk.Button(buttons, text="Remove", command=self.remove_folder).pack(side="left", padx=6)
-        self.start = ttk.Button(buttons, text="Start sharing", style="Gold.TButton", command=self.toggle)
-        self.start.pack(side="right")
+        self._build_sidebar()
+        self.main_area = ctk.CTkFrame(self, fg_color=CANVAS, corner_radius=0)
+        self.main_area.grid(row=0, column=1, sticky="nsew", padx=0, pady=0)
+        self.main_area.grid_rowconfigure(0, weight=1)
+        self.main_area.grid_columnconfigure(0, weight=1)
 
-        self.autostart = tk.BooleanVar(value=STARTUP.exists())
-        tk.Checkbutton(root, text="Start with Windows and share automatically", variable=self.autostart, command=self.set_autostart,
-                       bg=BG, fg=TEXT, selectcolor=PANEL, activebackground=BG, activeforeground=TEXT).pack(anchor="w", padx=16)
+        self.pages: dict[str, ctk.CTkFrame] = {}
+        self._build_dashboard_page()
+        self._build_cloud_page()
+        self._build_wifi_page()
+        self._build_settings_page()
 
-        self.status = tk.Label(root, text="Not sharing.", bg=BG, fg=MUTED, font=("Segoe UI", 10))
-        self.status.pack(anchor="w", padx=20, pady=(8, 0))
-        self.activity = tk.Label(root, text="", bg=BG, fg=GOLD, font=("Segoe UI", 9))
-        self.activity.pack(anchor="w", padx=20, pady=(2, 0))
-        self.qr = tk.Label(root, bg=BG)
-        self.qr.pack(pady=8)
-        self.copy = ttk.Button(root, text="Copy pairing code", command=self.copy_code)
-        tk.Label(root, text="On the phone: Sahl Sync > Local Wi-Fi sync > Scan QR from PC. Keep the code private.",
-                 bg=BG, fg=MUTED, wraplength=520, font=("Segoe UI", 9)).pack(side="bottom", pady=10)
-        self.start_tray()
+        self.show_page("dashboard")
+        self.engine.start_scheduler()
+        self._start_tray()
+        self._periodic_tick()
+
         if minimized:
             if self.tray:
-                root.withdraw()
+                self.withdraw()
             else:
-                root.iconify()
-            if self.folders.size():
-                root.after(500, self.toggle)
+                self.iconify()
+            if self.lan_folders:
+                self.after(600, self.toggle_lan)
 
-    # ----- system tray -----
-    def tray_image(self):
-        from PIL import Image, ImageDraw
-        image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(image)
-        sharing = self.worker is not None
-        draw.ellipse((2, 2, 62, 62), fill=GOLD if sharing else "#2E4A42")
-        draw.ellipse((14, 14, 50, 50), fill=BG)
-        draw.arc((20, 18, 44, 34), 180, 360, fill=GOLD if sharing else TEXT, width=5)
-        draw.arc((20, 30, 44, 46), 0, 180, fill=GOLD if sharing else TEXT, width=5)
-        return image
+    # ------------------------------------------------------------------
+    # Sidebar
+    # ------------------------------------------------------------------
+    def _build_sidebar(self) -> None:
+        sb = ctk.CTkFrame(self, width=210, fg_color=SIDEBAR, corner_radius=0, border_width=0)
+        sb.grid(row=0, column=0, sticky="nsew")
+        sb.grid_propagate(False)
 
-    def start_tray(self):
-        try:
-            import pystray
-        except ImportError:
-            return  # No tray support: closing the window quits.
-
-        def later(action):
-            return lambda *_args: self.root.after(0, action)
-
-        menu = pystray.Menu(
-            pystray.MenuItem("Open Sahl Sync", later(self.show), default=True),
-            pystray.MenuItem(lambda _item: "Stop sharing" if self.worker else "Start sharing", later(self.toggle)),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Quit", later(self.close)),
+        brand = ctk.CTkFrame(sb, fg_color="transparent")
+        brand.pack(fill="x", padx=18, pady=(22, 18))
+        ctk.CTkLabel(
+            brand, text="SAHL SYNC", font=ctk.CTkFont("Segoe UI", 18, "bold"), text_color=GOLD
+        ).pack(anchor="w")
+        badge = ctk.CTkLabel(
+            brand, text=f"v{VERSION}  •  Suite", font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            text_color=EMERALD_BRIGHT, fg_color="#0F2E22", corner_radius=8, padx=8, pady=2
         )
-        self.tray = pystray.Icon("SahlSync", self.tray_image(), APP, menu)
-        self.tray.run_detached()
+        badge.pack(anchor="w", pady=(4, 0))
 
-    def update_tray(self, text):
-        if self.tray:
-            try:
-                self.tray.icon = self.tray_image()
-                self.tray.title = f"{APP}: {text}"
-                self.tray.update_menu()
-            except Exception:
-                pass
+        self.nav_buttons: dict[str, ctk.CTkButton] = {}
+        nav_items = [
+            ("dashboard", "  Dashboard"),
+            ("cloud", "  Cloud Sync"),
+            ("wifi", "  Phone Wi-Fi Sync"),
+            ("settings", "  Settings & Tools"),
+        ]
+        for key, label in nav_items:
+            btn = ctk.CTkButton(
+                sb, text=label, anchor="w", height=40, corner_radius=10,
+                fg_color="transparent", hover_color=CARD, text_color=MUTED,
+                font=ctk.CTkFont("Segoe UI", 13, "bold"),
+                command=lambda k=key: self.show_page(k),
+            )
+            btn.pack(fill="x", padx=12, pady=3)
+            self.nav_buttons[key] = btn
 
-    def show(self):
-        self.root.deiconify()
-        self.root.lift()
-        self.root.focus_force()
+        # Footer live status
+        footer = ctk.CTkFrame(sb, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=12)
+        footer.pack(side="bottom", fill="x", padx=12, pady=14)
+        self.sb_dot = ctk.CTkLabel(footer, text="●", text_color=EMERALD_BRIGHT, font=ctk.CTkFont("Segoe UI", 12))
+        self.sb_dot.pack(side="left", padx=(10, 6), pady=10)
+        self.sb_status = ctk.CTkLabel(
+            footer, text="All idle", text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12)
+        )
+        self.sb_status.pack(side="left", pady=10)
 
-    def hide(self):
-        if self.tray:
-            self.root.withdraw()
-            if not getattr(self, "told", False):
-                self.told = True
-                try:
-                    self.tray.notify("Sahl Sync keeps running in the tray. Right-click the icon to quit.", APP)
-                except Exception:
-                    pass
+    def show_page(self, key: str) -> None:
+        self._active_page = key
+        for name, frame in self.pages.items():
+            if name == key:
+                frame.grid(row=0, column=0, sticky="nsew")
+            else:
+                frame.grid_forget()
+        for name, btn in self.nav_buttons.items():
+            if name == key:
+                btn.configure(fg_color=CARD_ALT, text_color=GOLD)
+            else:
+                btn.configure(fg_color="transparent", text_color=MUTED)
+        self.refresh_all_views()
+
+    # ------------------------------------------------------------------
+    # Page 1: Dashboard
+    # ------------------------------------------------------------------
+    def _build_dashboard_page(self) -> None:
+        page = ctk.CTkFrame(self.main_area, fg_color=CANVAS)
+        self.pages["dashboard"] = page
+
+        hdr = ctk.CTkFrame(page, fg_color="transparent")
+        hdr.pack(fill="x", padx=24, pady=(20, 12))
+        ctk.CTkLabel(
+            hdr, text="Dashboard", font=ctk.CTkFont("Segoe UI", 24, "bold"), text_color=TEXT
+        ).pack(side="left")
+        ctk.CTkButton(
+            hdr, text="Sync All Now", width=130, height=34, fg_color=GOLD, hover_color=GOLD_HOVER,
+            text_color=DARK, font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            command=self.engine.trigger_sync_all,
+        ).pack(side="right", padx=(8, 0))
+        self.dash_pause_btn = ctk.CTkButton(
+            hdr, text="Pause Cloud", width=116, height=34, fg_color=CARD, hover_color=CARD_ALT,
+            border_color=BORDER, border_width=1, text_color=TEXT,
+            command=self.toggle_cloud_pause,
+        )
+        self.dash_pause_btn.pack(side="right")
+
+        # 4 Hero Metric Cards
+        metrics = ctk.CTkFrame(page, fg_color="transparent")
+        metrics.pack(fill="x", padx=24, pady=(0, 14))
+        for i in range(4):
+            metrics.grid_columnconfigure(i, weight=1)
+
+        self.metric_overall = self._metric_card(metrics, 0, "CLOUD SYNC OVERALL", "0%", GOLD)
+        self.metric_disk = self._metric_card(metrics, 1, "PC DISK FREE (C:)", "— GB", EMERALD_BRIGHT)
+        self.metric_profiles = self._metric_card(metrics, 2, "ACTIVE PROFILES", "0", TEXT)
+        self.metric_wifi = self._metric_card(metrics, 3, "PHONE WI-FI SHARE", "OFF", MUTED)
+
+        # Scrollable Profile Cards
+        ctk.CTkLabel(
+            page, text="Live Cloud Profiles", font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=MUTED
+        ).pack(anchor="w", padx=24, pady=(4, 6))
+        self.dash_profiles_scroll = ctk.CTkScrollableFrame(page, fg_color=CANVAS)
+        self.dash_profiles_scroll.pack(fill="both", expand=True, padx=20, pady=(0, 14))
+
+    def _metric_card(self, parent, col: int, title: str, initial: str, value_color: str) -> ctk.CTkLabel:
+        card = ctk.CTkFrame(parent, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        card.grid(row=0, column=col, sticky="ew", padx=5)
+        ctk.CTkLabel(
+            card, text=title, font=ctk.CTkFont("Segoe UI", 10, "bold"), text_color=MUTED
+        ).pack(anchor="w", padx=14, pady=(12, 2))
+        val = ctk.CTkLabel(
+            card, text=initial, font=ctk.CTkFont("Segoe UI", 22, "bold"), text_color=value_color
+        )
+        val.pack(anchor="w", padx=14, pady=(0, 12))
+        return val
+
+    def _render_dashboard(self) -> None:
+        summary = self.engine.overall_summary()
+        disk_gb = ce.get_free_disk_gb("C:\\" if os.name == "nt" else "/")
+        self.metric_overall.configure(text=f"{summary['percent']:.0f}%")
+        self.metric_disk.configure(text=f"{disk_gb:.1f} GB")
+        self.metric_profiles.configure(text=str(summary["active_profiles"]))
+        if self.lan_worker:
+            self.metric_wifi.configure(text="SHARING", text_color=GOLD)
         else:
-            self.close()
+            self.metric_wifi.configure(text="OFF", text_color=MUTED)
+        self.dash_pause_btn.configure(text="Resume Cloud" if self.engine.paused else "Pause Cloud")
 
-    def save(self):
+        for child in self.dash_profiles_scroll.winfo_children():
+            child.destroy()
+        profiles = self.engine.list_profiles()
+        if not profiles:
+            empty = ctk.CTkFrame(
+                self.dash_profiles_scroll, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14
+            )
+            empty.pack(fill="x", padx=4, pady=8)
+            ctk.CTkLabel(
+                empty, text="No Cloud Sync Profiles Yet",
+                font=ctk.CTkFont("Segoe UI", 16, "bold"), text_color=GOLD
+            ).pack(pady=(24, 6))
+            ctk.CTkLabel(
+                empty,
+                text="Connect OneDrive or any local folder to Google Drive with optional Files On-Demand auto-dehydration.",
+                text_color=MUTED, wraplength=480, justify="center"
+            ).pack(pady=(0, 14))
+            ctk.CTkButton(
+                empty, text="+ Add Your First Cloud Sync Profile", fg_color=GOLD, hover_color=GOLD_HOVER,
+                text_color=DARK, font=ctk.CTkFont("Segoe UI", 13, "bold"), height=38,
+                command=lambda: ProfileDialog(self, None, self._save_profile),
+            ).pack(pady=(0, 24))
+            return
+
+        for p in profiles:
+            self._build_profile_card(self.dash_profiles_scroll, p)
+
+    def _build_profile_card(self, parent, p: ce.CloudProfile) -> None:
+        fg, bg, pill_text = STATE_COLORS.get(p.last_status, STATE_COLORS["idle"])
+        card = ctk.CTkFrame(parent, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        card.pack(fill="x", padx=4, pady=6)
+
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=16, pady=(12, 4))
+        ctk.CTkLabel(top, text=p.name, font=ctk.CTkFont("Segoe UI", 15, "bold"), text_color=TEXT).pack(side="left")
+        mode_lbl = "Two-Way" if p.mode == "two_way" else "One-Way"
+        ctk.CTkLabel(
+            top, text=mode_lbl, font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=TEXT, fg_color=CARD_ALT, corner_radius=6, padx=8, pady=2
+        ).pack(side="left", padx=(10, 4))
+        if p.online_only_dehydrate:
+            ctk.CTkLabel(
+                top, text="Online-Only", font=ctk.CTkFont("Segoe UI", 10, "bold"),
+                text_color=GOLD, fg_color="#2D2614", corner_radius=6, padx=8, pady=2
+            ).pack(side="left", padx=4)
+        ctk.CTkLabel(
+            top, text=pill_text, font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=fg, fg_color=bg, corner_radius=6, padx=8, pady=2
+        ).pack(side="right")
+
+        bar = ctk.CTkProgressBar(card, height=8, progress_color=GOLD if p.last_status == "syncing" else EMERALD, fg_color="#1A2E33")
+        bar.pack(fill="x", padx=16, pady=(6, 6))
+        bar.set(max(0.0, min(1.0, p.percent / 100.0)))
+
+        meta_parts = [f"{p.percent:.0f}%", p.stage]
+        if p.total_gb > 0:
+            meta_parts.append(f"{p.uploaded_gb:.2f} / {p.total_gb:.2f} GB")
+        if p.files_total > 0:
+            meta_parts.append(f"{p.files_done}/{p.files_total} files")
+        if p.speed_text:
+            meta_parts.append(p.speed_text)
+        if p.eta_text:
+            meta_parts.append(f"ETA {p.eta_text}")
+        ctk.CTkLabel(
+            card, text="  •  ".join(meta_parts), text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11)
+        ).pack(anchor="w", padx=16)
+
+        if p.last_error:
+            ctk.CTkLabel(
+                card, text=f"⚠ {p.last_error}", text_color=CORAL, font=ctk.CTkFont("Segoe UI", 11), wraplength=660, justify="left"
+            ).pack(anchor="w", padx=16, pady=(2, 0))
+        elif p.current_action:
+            ctk.CTkLabel(
+                card, text=p.current_action, text_color=TEXT, font=ctk.CTkFont("Segoe UI", 11)
+            ).pack(anchor="w", padx=16, pady=(2, 0))
+
+        btns = ctk.CTkFrame(card, fg_color="transparent")
+        btns.pack(fill="x", padx=16, pady=(8, 12))
+        ctk.CTkButton(
+            btns, text="Sync Now", width=94, height=30, fg_color=EMERALD, hover_color=EMERALD_BRIGHT,
+            text_color=DARK, font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            command=lambda pid=p.id: self.engine.trigger_sync(pid),
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            btns, text="Stop", width=70, height=30, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, font=ctk.CTkFont("Segoe UI", 11),
+            command=lambda pid=p.id: self.engine.cancel_profile(pid),
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            btns, text="Trace", width=74, height=30, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=GOLD, font=ctk.CTkFont("Segoe UI", 11),
+            command=lambda pid=p.id: self._open_trace(pid),
+        ).pack(side="left")
+
+    def _open_trace(self, profile_id: str) -> None:
+        self._selected_profile_id = profile_id
+        self.show_page("cloud")
+
+    # ------------------------------------------------------------------
+    # Page 2: Cloud Sync (Profiles & Live Trace)
+    # ------------------------------------------------------------------
+    def _build_cloud_page(self) -> None:
+        page = ctk.CTkFrame(self.main_area, fg_color=CANVAS)
+        self.pages["cloud"] = page
+
+        hdr = ctk.CTkFrame(page, fg_color="transparent")
+        hdr.pack(fill="x", padx=24, pady=(20, 10))
+        ctk.CTkLabel(
+            hdr, text="Cloud Sync", font=ctk.CTkFont("Segoe UI", 24, "bold"), text_color=TEXT
+        ).pack(side="left")
+
+        toolbar = ctk.CTkFrame(page, fg_color="transparent")
+        toolbar.pack(fill="x", padx=24, pady=(0, 10))
+        ctk.CTkButton(
+            toolbar, text="+ Add Profile", width=116, height=32, fg_color=GOLD, hover_color=GOLD_HOVER,
+            text_color=DARK, font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            command=lambda: ProfileDialog(self, None, self._save_profile),
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            toolbar, text="Edit", width=70, height=32, fg_color=CARD, hover_color=CARD_ALT,
+            border_color=BORDER, border_width=1, text_color=TEXT, command=self._edit_selected_profile
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            toolbar, text="Delete", width=76, height=32, fg_color=CARD, hover_color="#3B1518",
+            border_color=BORDER, border_width=1, text_color=CORAL, command=self._delete_selected_profile
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            toolbar, text="Sync All", width=86, height=32, fg_color=EMERALD, hover_color=EMERALD_BRIGHT,
+            text_color=DARK, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self.engine.trigger_sync_all
+        ).pack(side="right", padx=(6, 0))
+        ctk.CTkButton(
+            toolbar, text="Pause All", width=86, height=32, fg_color=CARD, hover_color=CARD_ALT,
+            border_color=BORDER, border_width=1, text_color=TEXT, command=self.toggle_cloud_pause
+        ).pack(side="right")
+
+        self.cloud_selector = ctk.CTkOptionMenu(
+            page, values=["(No profiles)"], fg_color=CARD, button_color=EMERALD, text_color=TEXT,
+            command=self._on_cloud_select_change,
+        )
+        self.cloud_selector.pack(fill="x", padx=24, pady=(0, 10))
+
+        # Live Trace Terminal Card
+        term_card = ctk.CTkFrame(page, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        term_card.pack(fill="both", expand=True, padx=24, pady=(0, 18))
+        term_hdr = ctk.CTkFrame(term_card, fg_color="transparent")
+        term_hdr.pack(fill="x", padx=14, pady=(10, 6))
+        ctk.CTkLabel(
+            term_hdr, text="Live Trace Terminal", font=ctk.CTkFont("Segoe UI", 13, "bold"), text_color=GOLD
+        ).pack(side="left")
+        ctk.CTkButton(
+            term_hdr, text="Clear View", width=84, height=28, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, command=self._clear_selected_logs
+        ).pack(side="right", padx=(6, 0))
+        ctk.CTkButton(
+            term_hdr, text="Open Log File", width=104, height=28, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, command=self._open_selected_log_file
+        ).pack(side="right")
+
+        self.trace_box = ctk.CTkTextbox(
+            term_card, fg_color=TERMINAL, text_color="#C7D9D4",
+            font=ctk.CTkFont("Consolas", 10), border_color=BORDER, border_width=1
+        )
+        self.trace_box.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+
+    def _save_profile(self, profile: ce.CloudProfile) -> None:
+        self.engine.upsert_profile(profile)
+        self._selected_profile_id = profile.id
+        self.refresh_all_views()
+
+    def _edit_selected_profile(self) -> None:
+        p = self.engine.get_profile(self._selected_profile_id or "")
+        if not p:
+            messagebox.showinfo(APP, "Select or add a profile first.")
+            return
+        ProfileDialog(self, p, self._save_profile)
+
+    def _delete_selected_profile(self) -> None:
+        p = self.engine.get_profile(self._selected_profile_id or "")
+        if not p:
+            return
+        if messagebox.askyesno(APP, f"Delete profile '{p.name}'?\n(Your files are NOT deleted.)"):
+            self.engine.delete_profile(p.id)
+            remaining = self.engine.list_profiles()
+            self._selected_profile_id = remaining[0].id if remaining else None
+            self.refresh_all_views()
+
+    def _on_cloud_select_change(self, label: str) -> None:
+        for p in self.engine.list_profiles():
+            if f"{p.name} ({p.stage})" == label:
+                self._selected_profile_id = p.id
+                self._render_cloud_page()
+                return
+
+    def _clear_selected_logs(self) -> None:
+        if self._selected_profile_id:
+            self.engine.clear_logs(self._selected_profile_id)
+            self._render_cloud_page()
+
+    def _open_selected_log_file(self) -> None:
+        if not self._selected_profile_id:
+            return
+        log_path = self.engine.log_file_for(self._selected_profile_id)
+        log_path.touch(exist_ok=True)
+        if os.name == "nt":
+            os.startfile(str(log_path))  # type: ignore[attr-defined]
+
+    def _render_cloud_page(self) -> None:
+        profiles = self.engine.list_profiles()
+        if not profiles:
+            self.cloud_selector.configure(values=["(No profiles)"])
+            self.cloud_selector.set("(No profiles)")
+            self.trace_box.delete("1.0", "end")
+            self.trace_box.insert("1.0", "No cloud profiles configured yet.\nClick '+ Add Profile' to start.\n")
+            return
+        labels = [f"{p.name} ({p.stage})" for p in profiles]
+        self.cloud_selector.configure(values=labels)
+        current = next((p for p in profiles if p.id == self._selected_profile_id), profiles[0])
+        self._selected_profile_id = current.id
+        self.cloud_selector.set(f"{current.name} ({current.stage})")
+        logs = self.engine.get_logs(current.id)
+        text = "\n".join(logs) if logs else f"Ready — {current.local_path}  ↔  {current.remote_path}\n"
+        self.trace_box.delete("1.0", "end")
+        self.trace_box.insert("1.0", text)
+        self.trace_box.see("end")
+
+    # ------------------------------------------------------------------
+    # Page 3: Phone Wi-Fi Sync (100% compatible with sahl_sync_lan.py)
+    # ------------------------------------------------------------------
+    def _build_wifi_page(self) -> None:
+        page = ctk.CTkFrame(self.main_area, fg_color=CANVAS)
+        self.pages["wifi"] = page
+
+        hdr = ctk.CTkFrame(page, fg_color="transparent")
+        hdr.pack(fill="x", padx=24, pady=(20, 10))
+        ctk.CTkLabel(
+            hdr, text="Phone Wi-Fi Sync", font=ctk.CTkFont("Segoe UI", 24, "bold"), text_color=TEXT
+        ).pack(side="left")
+        self.lan_pill = ctk.CTkLabel(
+            hdr, text="OFF", font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            text_color=MUTED, fg_color=CARD, corner_radius=8, padx=10, pady=3
+        )
+        self.lan_pill.pack(side="right")
+
+        body = ctk.CTkFrame(page, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=24, pady=(0, 18))
+        body.grid_columnconfigure(0, weight=3)
+        body.grid_columnconfigure(1, weight=2)
+        body.grid_rowconfigure(1, weight=1)
+
+        # Network Card
+        net_card = ctk.CTkFrame(body, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        net_card.grid(row=0, column=0, sticky="ew", padx=(0, 10), pady=(0, 10))
+        ctk.CTkLabel(net_card, text="Network", font=ctk.CTkFont("Segoe UI", 13, "bold"), text_color=GOLD).pack(
+            anchor="w", padx=16, pady=(12, 6)
+        )
+        net_row = ctk.CTkFrame(net_card, fg_color="transparent")
+        net_row.pack(fill="x", padx=16, pady=(0, 14))
+        ips = private_addresses() or [""]
+        self.lan_addr_var = tk.StringVar(value=self.lan_settings.get("address") or ips[0])
+        self.lan_port_var = tk.StringVar(value=str(self.lan_settings.get("port", 8765)))
+        self.lan_addr_menu = ctk.CTkOptionMenu(
+            net_row, values=ips, variable=self.lan_addr_var, fg_color=CARD_ALT, button_color=EMERALD, text_color=TEXT
+        )
+        self.lan_addr_menu.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkEntry(
+            net_row, textvariable=self.lan_port_var, width=76, fg_color=CARD_ALT, border_color=BORDER, text_color=TEXT
+        ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            net_row, text="Refresh IP", width=94, fg_color=CARD_ALT, hover_color=BORDER, text_color=TEXT,
+            command=self.refresh_ip
+        ).pack(side="right")
+
+        # Shared Folders Card
+        folders_card = ctk.CTkFrame(body, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        folders_card.grid(row=1, column=0, sticky="nsew", padx=(0, 10))
+        ctk.CTkLabel(folders_card, text="Shared Folders", font=ctk.CTkFont("Segoe UI", 13, "bold"), text_color=GOLD).pack(
+            anchor="w", padx=16, pady=(12, 6)
+        )
+        self.lan_folders_scroll = ctk.CTkScrollableFrame(folders_card, fg_color=TERMINAL, height=200)
+        self.lan_folders_scroll.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        btn_row = ctk.CTkFrame(folders_card, fg_color="transparent")
+        btn_row.pack(fill="x", padx=16, pady=(0, 14))
+        ctk.CTkButton(
+            btn_row, text="+ Add Folder", width=116, fg_color=CARD_ALT, hover_color=BORDER, text_color=TEXT,
+            command=self.add_lan_folder
+        ).pack(side="left")
+        self.lan_start_btn = ctk.CTkButton(
+            btn_row, text="Start Sharing", width=140, fg_color=GOLD, hover_color=GOLD_HOVER,
+            text_color=DARK, font=ctk.CTkFont("Segoe UI", 13, "bold"), command=self.toggle_lan
+        )
+        self.lan_start_btn.pack(side="right")
+
+        # Framed QR Code Card
+        qr_card = ctk.CTkFrame(body, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        qr_card.grid(row=0, column=1, rowspan=2, sticky="nsew")
+        ctk.CTkLabel(qr_card, text="QR Pairing", font=ctk.CTkFont("Segoe UI", 13, "bold"), text_color=GOLD).pack(
+            pady=(14, 6)
+        )
+        self.qr_frame = ctk.CTkFrame(qr_card, fg_color="#FFFFFF", corner_radius=10, width=216, height=216)
+        self.qr_frame.pack(pady=8)
+        self.qr_frame.pack_propagate(False)
+        self.qr_label = tk.Label(self.qr_frame, bg="#FFFFFF", text="Start sharing\nto show QR", fg="#0B1E1A", font=("Segoe UI", 10))
+        self.qr_label.pack(expand=True, fill="both", padx=8, pady=8)
+
+        self.lan_copy_btn = ctk.CTkButton(
+            qr_card, text="Copy Pairing Code", width=170, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, command=self.copy_pairing_code
+        )
+        self.lan_copy_btn.pack(pady=(6, 4))
+        self.lan_status_lbl = ctk.CTkLabel(
+            qr_card, text="Not sharing.", text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11), wraplength=240
+        )
+        self.lan_status_lbl.pack(pady=(4, 2))
+        self.lan_activity_lbl = ctk.CTkLabel(
+            qr_card, text="", text_color=GOLD, font=ctk.CTkFont("Segoe UI", 11), wraplength=240
+        )
+        self.lan_activity_lbl.pack(pady=(0, 12))
+
+        self._render_lan_folders()
+
+    def _render_lan_folders(self) -> None:
+        for child in self.lan_folders_scroll.winfo_children():
+            child.destroy()
+        if not self.lan_folders:
+            ctk.CTkLabel(
+                self.lan_folders_scroll, text="No shared folders yet. Click '+ Add Folder'.", text_color=MUTED
+            ).pack(pady=18)
+            return
+        for idx, folder in enumerate(self.lan_folders):
+            row = ctk.CTkFrame(self.lan_folders_scroll, fg_color=CARD, corner_radius=8)
+            row.pack(fill="x", padx=4, pady=3)
+            ctk.CTkLabel(row, text=folder, text_color=TEXT, font=ctk.CTkFont("Segoe UI", 11), anchor="w").pack(
+                side="left", fill="x", expand=True, padx=10, pady=6
+            )
+            ctk.CTkButton(
+                row, text="✕", width=30, height=26, fg_color="transparent", hover_color="#3B1518",
+                text_color=CORAL, command=lambda i=idx: self.remove_lan_folder(i)
+            ).pack(side="right", padx=6)
+
+    def _save_lan_settings(self) -> None:
         STATE.mkdir(parents=True, exist_ok=True)
-        data = {"address": self.address.get().strip(), "port": int(self.port.get() or 8765),
-                "folders": list(self.folders.get(0, "end"))}
+        try:
+            port = int(self.lan_port_var.get() or 8765)
+        except ValueError:
+            port = 8765
+        data = {
+            "address": self.lan_addr_var.get().strip(),
+            "port": port,
+            "folders": self.lan_folders,
+        }
         SETTINGS.write_text(json.dumps(data, indent=1), encoding="utf-8")
 
-    def add_folder(self):
+    def add_lan_folder(self) -> None:
         folder = filedialog.askdirectory(title="Choose a folder to share")
         if folder:
             folder = str(Path(folder))
-            if folder not in self.folders.get(0, "end"):
-                self.folders.insert("end", folder)
-                self.save()
-                if self.worker:
-                    self.restart()
+            if folder not in self.lan_folders:
+                self.lan_folders.append(folder)
+                self._save_lan_settings()
+                self._render_lan_folders()
+                if self.lan_worker:
+                    self._restart_lan()
 
-    def remove_folder(self):
-        for index in reversed(self.folders.curselection()):
-            self.folders.delete(index)
-        self.save()
-        if self.worker:
-            self.restart()
+    def remove_lan_folder(self, index: int) -> None:
+        if 0 <= index < len(self.lan_folders):
+            self.lan_folders.pop(index)
+            self._save_lan_settings()
+            self._render_lan_folders()
+            if self.lan_worker:
+                self._restart_lan()
 
-    def command(self, arguments):
+    def refresh_ip(self) -> None:
+        current = private_addresses()
+        self.lan_addr_menu.configure(values=current or [""])
+        if current and self.lan_addr_var.get().strip() not in current:
+            self.lan_addr_var.set(current[0])
+        if self.lan_worker:
+            self._restart_lan()
+
+    def _lan_command(self, arguments: list[str]) -> list[str]:
         if getattr(sys, "frozen", False):
             return [sys.executable, "serve"] + arguments
-        return [sys.executable, str(Path(__file__).with_name("sahl_sync_pc.py")), "serve"] + arguments
+        return [sys.executable, str(Path(__file__).resolve()), "serve"] + arguments
 
-    def refresh_ip(self):
-        current = private_addresses()
-        self.address["values"] = current
-        if current and self.address.get().strip() not in current:
-            self.address.set(current[0])
-        if self.worker:
-            self.restart()
-
-    def toggle(self):
-        self.retry = None
-        if self.worker:
-            self.stop()
+    def toggle_lan(self) -> None:
+        if self.lan_worker:
+            self.stop_lan()
             return
-        folders = list(self.folders.get(0, "end"))
-        if not folders:
-            messagebox.showinfo(APP, "Add a folder first.")
+        if not self.lan_folders:
+            messagebox.showinfo(APP, "Add a shared folder first.")
             return
-        missing = [f for f in folders if not Path(f).is_dir()]
+        missing = [f for f in self.lan_folders if not Path(f).is_dir()]
         if missing:
-            self.status.configure(text=f"Folder unavailable: {missing[0]}", fg=GOLD)
+            self.lan_status_lbl.configure(text=f"Folder unavailable: {missing[0]}", text_color=CORAL)
             return
         current = private_addresses()
-        self.address["values"] = current
         if not current:
-            # Wi-Fi not connected yet (common right after Windows starts): try again shortly.
-            self.status.configure(text="Waiting for Wi-Fi…", fg=MUTED)
-            self.update_tray("waiting for Wi-Fi")
-            self.retry = self.root.after(10_000, self.toggle)
+            self.lan_status_lbl.configure(text="Waiting for Wi-Fi…", text_color=AMBER)
+            self.after(10_000, self.toggle_lan)
             return
-        if self.address.get().strip() not in current:
-            self.address.set(current[0])
-        address = self.address.get().strip()
-        self.save()
+        if self.lan_addr_var.get().strip() not in current:
+            self.lan_addr_var.set(current[0])
+        self._save_lan_settings()
         for path in (PAIRING, STATUS):
             try:
                 path.unlink(missing_ok=True)
             except OSError:
                 pass
-        arguments = [folders[0]]
-        for extra in folders[1:]:
-            arguments += ["--share", extra]
-        arguments += ["--listen", address, "--port", str(int(self.port.get())),
-                      "--pairing-file", str(PAIRING), "--status-file", str(STATUS)]
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self.worker = subprocess.Popen(self.command(arguments), creationflags=flags,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.start.configure(text="Stop sharing")
-        self.status.configure(text="Starting...", fg=MUTED)
-        self.activity.configure(text="")
-        self.root.after(700, self.wait_for_codes, 0)
-        self.root.after(1000, self.watch_status)
-        self.root.after(30_000, self.watch_address)
-
-    def watch_status(self):
-        if not self.worker:
-            return
         try:
-            data = json.loads(STATUS.read_text(encoding="utf-8"))
-            self.activity.configure(text=f"Live ({data.get('time', '')}): {data.get('message', '')}")
-        except (OSError, ValueError):
-            pass
-        self.root.after(1000, self.watch_status)
+            port = int(self.lan_port_var.get() or 8765)
+        except ValueError:
+            port = 8765
+        args = [self.lan_folders[0]]
+        for extra in self.lan_folders[1:]:
+            args += ["--share", extra]
+        args += [
+            "--listen", self.lan_addr_var.get().strip(),
+            "--port", str(port),
+            "--pairing-file", str(PAIRING),
+            "--status-file", str(STATUS),
+        ]
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        self.lan_worker = subprocess.Popen(
+            self._lan_command(args), creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        self.lan_start_btn.configure(text="Stop Sharing", fg_color=CORAL, hover_color="#DC2626", text_color=TEXT)
+        self.lan_pill.configure(text="STARTING", text_color=BLUE, fg_color="#102845")
+        self.lan_status_lbl.configure(text="Starting server…", text_color=MUTED)
+        self.after(700, self._wait_for_lan_codes, 0)
+        self._update_tray()
 
-    def watch_address(self):
-        """If the PC's Wi-Fi address changes, restart sharing so the QR code shows the new address."""
-        if not self.worker:
+    def _wait_for_lan_codes(self, attempt: int) -> None:
+        if not self.lan_worker:
             return
-        current = private_addresses()
-        if current and self.address.get().strip() not in current:
-            self.restart()
-            return
-        self.root.after(30_000, self.watch_address)
-
-    def wait_for_codes(self, attempt):
-        if not self.worker:
-            return
-        if self.worker.poll() is not None:
-            self.stop()
-            self.status.configure(text="Could not start sharing; trying again in 15 seconds. Details: server.log in "
-                                  + str(STATE), fg=GOLD)
-            self.retry = self.root.after(15_000, self.toggle)
-            return
-        try:
-            self.codes = json.loads(PAIRING.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            if attempt < 60:
-                self.root.after(500, self.wait_for_codes, attempt + 1)
-            return
-        self.status.configure(text=f"Sharing {len(self.codes)} folder(s) on {self.address.get()}. Select a folder to show its QR.", fg=TEXT)
-        self.update_tray(f"sharing {len(self.codes)} folder(s)")
-        if not self.folders.curselection():
-            self.folders.selection_set(0)
-        self.show_code()
-
-    def restart(self):
-        self.stop()
-        self.toggle()
-
-    def stop(self):
-        if getattr(self, "retry", None):
-            self.root.after_cancel(self.retry)
-            self.retry = None
-        if self.worker:
-            self.worker.terminate()
+        if PAIRING.is_file():
             try:
-                self.worker.wait(5)
-            except subprocess.TimeoutExpired:
-                self.worker.kill()
-        self.worker, self.codes = None, {}
-        self.start.configure(text="Start sharing")
-        self.status.configure(text="Not sharing.", fg=MUTED)
-        self.activity.configure(text="")
-        self.update_tray("not sharing")
-        self.qr.configure(image="")
-        self.qr.image = None
-        self.copy.pack_forget()
+                data = json.loads(PAIRING.read_text(encoding="utf-8"))
+                self.lan_codes = data.get("codes", {}) if isinstance(data, dict) else {}
+                self.lan_pill.configure(text="SHARING", text_color=GOLD, fg_color="#2D2614")
+                self.lan_status_lbl.configure(
+                    text=f"Sharing {len(self.lan_folders)} folder(s) on Wi-Fi", text_color=EMERALD_BRIGHT
+                )
+                self._show_qr_code()
+                return
+            except (OSError, ValueError):
+                pass
+        if attempt < 20:
+            self.after(600, self._wait_for_lan_codes, attempt + 1)
 
-    def selected_code(self):
-        selection = self.folders.curselection()
-        if not selection:
-            return None
-        folder = self.folders.get(selection[0])
-        for shared, code in self.codes.items():
-            if os.path.normcase(os.path.abspath(shared)) == os.path.normcase(os.path.abspath(folder)):
-                return code
-        return None
-
-    def show_code(self):
-        code = self.selected_code()
-        if not code:
+    def _show_qr_code(self) -> None:
+        if not self.lan_codes:
             return
+        first_code = next(iter(self.lan_codes.values()))
         try:
             import qrcode
             from PIL import ImageTk
-            image = qrcode.make(code, box_size=6, border=2).get_image().convert("RGB")
-            self.qr.image = ImageTk.PhotoImage(image)
-            self.qr.configure(image=self.qr.image)
-        except ImportError:
-            self.qr.configure(image="", text="QR library missing; use Copy pairing code.", fg=MUTED)
-        self.copy.pack()
 
-    def copy_code(self):
-        code = self.selected_code()
-        if code:
-            self.root.clipboard_clear()
-            self.root.clipboard_append(code)
-            self.status.configure(text="Pairing code copied. Paste it in the phone app.", fg=TEXT)
+            img = qrcode.make(first_code).resize((196, 196))
+            self._qr_image_ref = ImageTk.PhotoImage(img)
+            self.qr_label.configure(image=self._qr_image_ref, text="")
+        except Exception:
+            self.qr_label.configure(text="QR ready\n(Use Copy button)")
 
-    def set_autostart(self):
-        try:
-            if self.autostart.get():
-                target = self.command(["--minimized"])
-                if target[1] == "serve":
-                    target = [sys.executable, "--minimized"]
-                else:
-                    target = [sys.executable.replace("python.exe", "pythonw.exe"), target[1], "--minimized"]
-                STARTUP.parent.mkdir(parents=True, exist_ok=True)
-                STARTUP.write_text("@echo off\r\nstart \"\" " + subprocess.list2cmdline(target) + "\r\n", encoding="utf-8")
+    def copy_pairing_code(self) -> None:
+        if not self.lan_codes:
+            messagebox.showinfo(APP, "Start sharing first to generate a pairing code.")
+            return
+        first_code = next(iter(self.lan_codes.values()))
+        self.clipboard_clear()
+        self.clipboard_append(first_code)
+        self.lan_activity_lbl.configure(text="Pairing code copied to clipboard.")
+
+    def stop_lan(self) -> None:
+        if self.lan_worker:
+            try:
+                self.lan_worker.terminate()
+            except OSError:
+                pass
+            self.lan_worker = None
+        self.lan_codes = {}
+        self.lan_start_btn.configure(text="Start Sharing", fg_color=GOLD, hover_color=GOLD_HOVER, text_color=DARK)
+        self.lan_pill.configure(text="OFF", text_color=MUTED, fg_color=CARD)
+        self.lan_status_lbl.configure(text="Not sharing.", text_color=MUTED)
+        self.qr_label.configure(image="", text="Start sharing\nto show QR")
+        self._update_tray()
+
+    def _restart_lan(self) -> None:
+        self.stop_lan()
+        self.after(300, self.toggle_lan)
+
+    # ------------------------------------------------------------------
+    # Page 4: Settings & Tools
+    # ------------------------------------------------------------------
+    def _build_settings_page(self) -> None:
+        page = ctk.CTkFrame(self.main_area, fg_color=CANVAS)
+        self.pages["settings"] = page
+
+        hdr = ctk.CTkFrame(page, fg_color="transparent")
+        hdr.pack(fill="x", padx=24, pady=(20, 10))
+        ctk.CTkLabel(
+            hdr, text="Settings & Tools", font=ctk.CTkFont("Segoe UI", 24, "bold"), text_color=TEXT
+        ).pack(side="left")
+
+        scroll = ctk.CTkScrollableFrame(page, fg_color=CANVAS)
+        scroll.pack(fill="both", expand=True, padx=20, pady=(0, 14))
+
+        # rclone Engine Card
+        rc_card = ctk.CTkFrame(scroll, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        rc_card.pack(fill="x", padx=4, pady=8)
+        ctk.CTkLabel(rc_card, text="rclone Engine", font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=GOLD).pack(
+            anchor="w", padx=16, pady=(14, 4)
+        )
+        self.rc_info_lbl = ctk.CTkLabel(
+            rc_card, text="Detecting rclone…", text_color=MUTED, justify="left", anchor="w"
+        )
+        self.rc_info_lbl.pack(fill="x", padx=16, pady=(0, 10))
+        rc_btns = ctk.CTkFrame(rc_card, fg_color="transparent")
+        rc_btns.pack(fill="x", padx=16, pady=(0, 14))
+        ctk.CTkButton(
+            rc_btns, text="Open rclone config", width=150, fg_color=EMERALD, hover_color=EMERALD_BRIGHT,
+            text_color=DARK, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._open_rclone_config
+        ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            rc_btns, text="Refresh", width=90, fg_color=CARD_ALT, hover_color=BORDER, text_color=TEXT,
+            command=self._refresh_rclone_info
+        ).pack(side="left")
+
+        # Cloud Heartbeat Card
+        hb_card = ctk.CTkFrame(scroll, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        hb_card.pack(fill="x", padx=4, pady=8)
+        ctk.CTkLabel(
+            hb_card, text="Phone Remote Monitor (Cloud Heartbeat)",
+            font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=GOLD
+        ).pack(anchor="w", padx=16, pady=(14, 4))
+        self.hb_enabled_var = tk.BooleanVar(value=self.engine.settings.heartbeat_enabled)
+        self.hb_remote_var = tk.StringVar(value=self.engine.settings.heartbeat_remote_dir)
+        ctk.CTkSwitch(
+            hb_card, text="Publish live status to Google Drive for Sahl Sync Android",
+            variable=self.hb_enabled_var, progress_color=GOLD, text_color=TEXT, command=self._save_hb_settings
+        ).pack(anchor="w", padx=16, pady=(4, 8))
+        ctk.CTkLabel(hb_card, text="Remote Status Folder (e.g. gdrive:Work_Hub)", text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11)).pack(
+            anchor="w", padx=16
+        )
+        hb_row = ctk.CTkFrame(hb_card, fg_color="transparent")
+        hb_row.pack(fill="x", padx=16, pady=(2, 10))
+        ctk.CTkEntry(
+            hb_row, textvariable=self.hb_remote_var, placeholder_text="gdrive:Work_Hub",
+            fg_color=CARD_ALT, border_color=BORDER, text_color=TEXT
+        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkButton(
+            hb_row, text="Save", width=72, fg_color=CARD_ALT, hover_color=BORDER, text_color=TEXT,
+            command=self._save_hb_settings
+        ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            hb_row, text="Publish Status Now", width=150, fg_color=GOLD, hover_color=GOLD_HOVER,
+            text_color=DARK, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._publish_hb_now
+        ).pack(side="right")
+        self.hb_status_lbl = ctk.CTkLabel(hb_card, text="", text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11))
+        self.hb_status_lbl.pack(anchor="w", padx=16, pady=(0, 12))
+
+        # System Card
+        sys_card = ctk.CTkFrame(scroll, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        sys_card.pack(fill="x", padx=4, pady=8)
+        ctk.CTkLabel(sys_card, text="System", font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=GOLD).pack(
+            anchor="w", padx=16, pady=(14, 4)
+        )
+        self.autostart_var = tk.BooleanVar(value=STARTUP.exists())
+        ctk.CTkSwitch(
+            sys_card, text="Start Sahl Sync with Windows (minimized to tray)",
+            variable=self.autostart_var, progress_color=EMERALD, text_color=TEXT, command=self._set_autostart
+        ).pack(anchor="w", padx=16, pady=(4, 10))
+        ctk.CTkButton(
+            sys_card, text="Open App Data & Logs Folder", width=220, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, command=self._open_data_folder
+        ).pack(anchor="w", padx=16, pady=(0, 14))
+
+        self._refresh_rclone_info()
+
+    def _refresh_rclone_info(self) -> None:
+        exe = ce.find_rclone(self.engine.settings.rclone_path)
+        if not exe:
+            self.rc_info_lbl.configure(
+                text="rclone not found on this PC.\nInstall rclone (e.g. winget install Rclone.Rclone) and click Refresh.",
+                text_color=CORAL,
+            )
+            return
+        ver = ce.get_rclone_version(exe) or "Unknown version"
+        remotes = ce.list_rclone_remotes(exe)
+        rem_text = ", ".join(remotes) if remotes else "None configured yet"
+        self.rc_info_lbl.configure(
+            text=f"Path: {exe}\nVersion: {ver}\nRemotes: {rem_text}", text_color=TEXT
+        )
+
+    def _open_rclone_config(self) -> None:
+        exe = ce.find_rclone(self.engine.settings.rclone_path)
+        if not exe:
+            messagebox.showwarning(APP, "rclone is not installed or not found.")
+            return
+        if os.name == "nt":
+            subprocess.Popen(["cmd.exe", "/k", exe, "config"])
+
+    def _save_hb_settings(self) -> None:
+        s = self.engine.settings
+        s.heartbeat_enabled = bool(self.hb_enabled_var.get())
+        s.heartbeat_remote_dir = self.hb_remote_var.get().strip()
+        self.engine.update_settings(s)
+        self.hb_status_lbl.configure(text="Heartbeat settings saved.", text_color=EMERALD_BRIGHT)
+
+    def _publish_hb_now(self) -> None:
+        self._save_hb_settings()
+        self.hb_status_lbl.configure(text="Publishing status…", text_color=BLUE)
+
+        def worker():
+            ok, msg = self.engine.publish_heartbeat()
+            self.after(0, lambda: self.hb_status_lbl.configure(text=msg, text_color=EMERALD_BRIGHT if ok else CORAL))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _set_autostart(self) -> None:
+        if self.autostart_var.get():
+            STARTUP.parent.mkdir(parents=True, exist_ok=True)
+            if getattr(sys, "frozen", False):
+                cmd = f'start "" "{sys.executable}" --minimized'
             else:
-                STARTUP.unlink(missing_ok=True)
-        except OSError:
-            messagebox.showerror(APP, "Could not change the Windows startup setting.")
+                cmd = f'start "" "{sys.executable}" "{Path(__file__).resolve()}" --minimized'
+            STARTUP.write_text(f"@echo off\n{cmd}\n", encoding="utf-8")
+        else:
+            STARTUP.unlink(missing_ok=True)
 
-    def close(self):
-        self.stop()
+    def _open_data_folder(self) -> None:
+        STATE.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            os.startfile(str(STATE))  # type: ignore[attr-defined]
+
+    # ------------------------------------------------------------------
+    # Refresh & System Tray
+    # ------------------------------------------------------------------
+    def toggle_cloud_pause(self) -> None:
+        self.engine.set_paused(not self.engine.paused)
+        self.refresh_all_views()
+
+    def _schedule_ui_refresh(self) -> None:
+        if self._refresh_pending:
+            return
+        self._refresh_pending = True
+        self.after(200, self._run_ui_refresh)
+
+    def _run_ui_refresh(self) -> None:
+        self._refresh_pending = False
+        self.refresh_all_views()
+
+    def refresh_all_views(self) -> None:
+        summary = self.engine.overall_summary()
+        state = summary["state"]
+        fg, _bg, _lbl = STATE_COLORS.get(state, STATE_COLORS["idle"])
+        self.sb_dot.configure(text_color=fg)
+        if state == "syncing":
+            txt = f"{summary['percent']:.0f}% syncing"
+        elif state == "paused":
+            txt = "Paused"
+        elif state == "error":
+            txt = "Attention"
+        elif self.lan_worker:
+            txt = "Wi-Fi sharing"
+        else:
+            txt = "All idle"
+        self.sb_status.configure(text=txt)
+
+        if self._active_page == "dashboard":
+            self._render_dashboard()
+        elif self._active_page == "cloud":
+            self._render_cloud_page()
+        self._update_tray()
+
+    def _periodic_tick(self) -> None:
+        if self.lan_worker and STATUS.is_file():
+            try:
+                data = json.loads(STATUS.read_text(encoding="utf-8"))
+                self.lan_activity_lbl.configure(
+                    text=f"Live ({data.get('time', '')}): {data.get('message', '')}"
+                )
+            except (OSError, ValueError):
+                pass
+        if self._active_page == "dashboard":
+            self._render_dashboard()
+        self.after(2500, self._periodic_tick)
+
+    def _tray_image(self):
+        from PIL import Image, ImageDraw
+
+        summary = self.engine.overall_summary()
+        if summary["state"] == "error":
+            color = CORAL
+        elif summary["state"] == "syncing":
+            color = BLUE
+        elif self.lan_worker:
+            color = GOLD
+        else:
+            color = EMERALD_BRIGHT
+
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.ellipse((2, 2, 62, 62), fill=color)
+        draw.ellipse((14, 14, 50, 50), fill=CANVAS)
+        draw.arc((20, 18, 44, 34), 180, 360, fill=color, width=5)
+        draw.arc((20, 30, 44, 46), 0, 180, fill=color, width=5)
+        return img
+
+    def _start_tray(self) -> None:
+        try:
+            import pystray
+        except ImportError:
+            return
+
+        def later(fn):
+            return lambda *_args: self.after(0, fn)
+
+        menu = pystray.Menu(
+            pystray.MenuItem("Open Sahl Sync", later(self.show), default=True),
+            pystray.MenuItem("Sync All Now", later(self.engine.trigger_sync_all)),
+            pystray.MenuItem(
+                lambda _i: "Resume Cloud Sync" if self.engine.paused else "Pause Cloud Sync",
+                later(self.toggle_cloud_pause),
+            ),
+            pystray.MenuItem(
+                lambda _i: "Stop Wi-Fi Sharing" if self.lan_worker else "Start Wi-Fi Sharing",
+                later(self.toggle_lan),
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Quit", later(self.close)),
+        )
+        self.tray = pystray.Icon("SahlSync", self._tray_image(), f"{APP} v{VERSION}", menu)
+        self.tray.run_detached()
+
+    def _update_tray(self) -> None:
+        if not self.tray:
+            return
+        summary = self.engine.overall_summary()
+        tip = f"{APP}: {summary['percent']:.0f}%"
+        if summary["speed_text"]:
+            tip += f" • {summary['speed_text']}"
+        try:
+            self.tray.icon = self._tray_image()
+            self.tray.title = tip
+            self.tray.update_menu()
+        except Exception:
+            pass
+
+    def show(self) -> None:
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+
+    def hide(self) -> None:
+        if self.tray:
+            self.withdraw()
+            if not self._told_tray:
+                self._told_tray = True
+                try:
+                    self.tray.notify("Sahl Sync keeps running in the tray. Right-click to quit.", APP)
+                except Exception:
+                    pass
+        else:
+            self.close()
+
+    def close(self) -> None:
+        self.engine.stop()
+        self.stop_lan()
         if self.tray:
             try:
                 self.tray.stop()
             except Exception:
                 pass
-        self.root.destroy()
+        self.destroy()
 
 
-def main():
+def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "serve":
         serve(sys.argv[2:])
         return
-    root = tk.Tk()
-    App(root, "--minimized" in sys.argv)
-    root.mainloop()
+    app = SahlSyncApp(minimized="--minimized" in sys.argv[1:])
+    app.mainloop()
 
 
 if __name__ == "__main__":

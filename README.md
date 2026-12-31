@@ -17,7 +17,9 @@
 
 | Feature | What it gives you |
 |---|---|
-| ☁️ **Two-Way & One-Way Sync** | Keep phone folders synced with OneDrive using chunked uploads and smart conflict protection. |
+| ☁️ **Two-Way & One-Way Sync** | Keep phone folders synced with OneDrive & Google Drive using chunked uploads and smart conflict protection. |
+| 🖥️ **Sahl Sync PC v2.0 (Cloud + Wi-Fi)** | Premium Emerald & Gold Windows desktop app with `rclone` cloud sync, OneDrive Files On-Demand auto-dehydration, live trace terminal, and local Wi-Fi QR sharing. |
+| 📱 **Android PC Remote Monitor** | Monitor your PC cloud sync profiles live via Google Drive heartbeat and trigger `Sync Now`, `Pause`, or `Resume` remotely. |
 | 📡 **Local Wi-Fi Sync** | Transfer and sync folders directly between your phone and PC over local Wi-Fi via QR code. |
 | 🕒 **Version History** | Preserves prior file copies safely so accidental deletions never erase your work. |
 | 🌙 **Scheduled & Calm** | Run on your schedule with clear activity logs in Arabic and English. |

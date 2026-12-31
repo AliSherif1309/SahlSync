@@ -1,3 +1,8 @@
+## 2.0.0
+- **Premium Windows Desktop Suite (`SahlSyncPC.exe`):** Redesigned in **customtkinter** with Sahl Emerald & Gold styling, native Windows 11 dark title bar, left sidebar navigation, 4 hero metric cards, live cloud profile cards, dynamic color-coded system tray icon, and framed QR pairing.
+- **PC Cloud Sync Engine (`desktop/cloud_engine.py`):** Multi-stage `rclone` runner (`SEEDING` -> `INIT_BISYNC` -> `BISYNC_ACTIVE` and `ONE_WAY`) with native Win32 OneDrive Files On-Demand placeholder scanning and auto-dehydration, live trace terminal, filter presets (`Standard`, `Obsidian Vault`, `Custom`), and background scheduler.
+- **Android PC Remote Monitor (`PcMonitorActivity`):** Live Emerald & Gold companion screen + compact dashboard card fetching `_sahl_pc_status.json` from Google Drive and sending `sync_now`, `pause`, and `resume` commands via `_sahl_pc_command.json` with full Arabic & English translations and edge-to-edge WindowInsets.
+
 ## 1.2.3
 - Wi-Fi sync no longer looks stuck on "Starting…": the screen and a notification show any running sync, including automatic ones; Stop stops it.
 - Sync now starts immediately (expedited) instead of waiting for Android.
