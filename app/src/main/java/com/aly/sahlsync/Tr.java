@@ -107,6 +107,15 @@ final class Tr {
    "Ready","جاهز","Syncing","جارٍ المزامنة","Syncing…","جارٍ المزامنة…","Complete","مكتمل","Attention","تنبيه",
    "Backup status","حالة النسخ الاحتياطي","Backup in progress","النسخ الاحتياطي قيد التشغيل","Scheduled backup","نسخ احتياطي مجدول","Backup","نسخ احتياطي",
    "Tap to check your backups","اضغط للتحقق من النسخ الاحتياطي","You can leave Sahl Sync while this backup runs.","يمكنك مغادرة سهل للمزامنة أثناء تشغيل النسخ الاحتياطي.",
+   "PC Cloud Sync","مزامنة الكمبيوتر السحابية","PC Sync Profiles","ملفات مزامنة الكمبيوتر",
+   "Open PC monitor","فتح مراقبة الكمبيوتر","Sync PC Now","زامن الكمبيوتر الآن",
+   "Pause PC","إيقاف الكمبيوتر مؤقتًا","Resume PC","استئناف الكمبيوتر",
+   "Refresh","تحديث","Back","رجوع","Paused","متوقف مؤقتًا","Two-Way","في الاتجاهين","One-Way","اتجاه واحد",
+   "Online-Only","سحابي فقط","No PC status yet","لا توجد حالة للكمبيوتر بعد",
+   "Google Drive status folder","مجلد الحالة على Google Drive","Save folder","حفظ المجلد",
+   "Saved status folder.","تم حفظ مجلد الحالة.","Checking Google Drive…","جارٍ التحقق من Google Drive…",
+   "Sending command to PC…","جارٍ إرسال الأمر إلى الكمبيوتر…","No active cloud profiles on PC.","لا توجد ملفات مزامنة نشطة على الكمبيوتر.",
+   "Enable Phone Remote Monitor in Sahl Sync on your PC and sign in with Google Drive here.","فعّل مراقبة الهاتف عن بُعد في سهل للمزامنة على الكمبيوتر وسجّل الدخول إلى Google Drive هنا.",
   };
   for(int i=0;i<pairs.length;i+=2)AR.put(pairs[i],pairs[i+1]);
  }

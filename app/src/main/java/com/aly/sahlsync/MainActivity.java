@@ -24,7 +24,8 @@ public final class MainActivity extends Activity {
  private LinearLayout content,pairsList,accountsList,tabBar;
  private final ScrollView[] tabPages=new ScrollView[4];
  private int activeTab=0;
- private TextView status,history,lanSummary,settingsStatus;
+ private TextView status,history,lanSummary,settingsStatus,pcSummary,pcBadge;
+ private ProgressBar pcBar;
  private LinearLayout unionRow;
  private Button connectButton,connectGoogleButton,disconnectButton;
  private final List<Runnable> unwatch=new ArrayList<>();
@@ -48,7 +49,7 @@ public final class MainActivity extends Activity {
   }
   if(Auth.configured())io.execute(()->{try{IMultipleAccountPublicClientApplication app=Auth.open(getApplicationContext());runOnUiThread(()->{if(isDestroyed()||isFinishing()||io.isShutdown())return;auth=app;loadAccount();});}catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&!isFinishing())updateAccountStatus();});}});
  }
- @Override protected void onResume(){super.onResume();refreshHealth();BackupNotifications.refreshStatus(this);googleAccounts=GoogleAuth.accounts(this);refreshAccountsTab();refreshSettingsStatus();refreshUnion();if(auth!=null)loadAccount();
+ @Override protected void onResume(){super.onResume();refreshHealth();BackupNotifications.refreshStatus(this);googleAccounts=GoogleAuth.accounts(this);refreshAccountsTab();refreshSettingsStatus();refreshUnion();refreshPcCard();if(auth!=null)loadAccount();
   UpdateCheckReceiver.schedule(this);if(!updateCheckedThisRun){updateCheckedThisRun=true;checkForUpdates(null);}}
  private void offerBackgroundSetupForExistingSchedules(){
   if(backgroundAllowed()||Store.prefs(this).getBoolean("backgroundSetupOffered",false))return;
@@ -351,6 +352,28 @@ public final class MainActivity extends Activity {
   tabPages[0]=makeTabPage(syncsCol);
   pager.addView(tabPages[0]);
 
+  LinearLayout pcCard=SahlTheme.card(this);
+  GradientDrawable pcBg=SahlTheme.rounded(this,SahlTheme.PANEL);
+  pcBg.setStroke(SahlTheme.dp(this,1),android.graphics.Color.parseColor("#3B5546"));
+  pcCard.setBackground(pcBg);
+  LinearLayout.LayoutParams pcLp=new LinearLayout.LayoutParams(-1,-2);pcLp.bottomMargin=SahlTheme.dp(this,14);
+  syncsCol.addView(pcCard,pcLp);
+  LinearLayout pcTop=new LinearLayout(this);pcTop.setOrientation(LinearLayout.HORIZONTAL);pcTop.setGravity(Gravity.CENTER_VERTICAL);
+  pcTop.addView(SahlTheme.label(this,"PC Cloud Sync",18,SahlTheme.GOLD),new LinearLayout.LayoutParams(0,-2,1f));
+  pcBadge=SahlTheme.badge(this,"Ready",android.graphics.Color.parseColor("#0F2E22"),android.graphics.Color.parseColor("#2ECC71"));
+  pcTop.addView(pcBadge);
+  pcCard.addView(pcTop);
+  pcSummary=SahlTheme.label(this,"No PC status yet",13,SahlTheme.MUTED);pcCard.addView(pcSummary);
+  pcBar=SahlTheme.progressBar(this);pcBar.setVisibility(View.VISIBLE);pcCard.addView(pcBar);
+  LinearLayout pcActions=new LinearLayout(this);pcActions.setOrientation(LinearLayout.HORIZONTAL);
+  Button openPc=SahlTheme.compactButton(this,"Open PC monitor",()->startActivity(new Intent(this,PcMonitorActivity.class)));
+  Button refreshPc=SahlTheme.compactSecondary(this,"Refresh",this::fetchPcStatusBackground);
+  LinearLayout.LayoutParams openLp=new LinearLayout.LayoutParams(0,-2,1.3f);openLp.setMarginEnd(SahlTheme.dp(this,6));
+  LinearLayout.LayoutParams refLp=new LinearLayout.LayoutParams(0,-2,1f);refLp.setMarginStart(SahlTheme.dp(this,6));
+  pcActions.addView(openPc,openLp);pcActions.addView(refreshPc,refLp);
+  pcCard.addView(pcActions);
+  refreshPcCard();
+
   LinearLayout pairsCard=card(syncsCol,"Folder backups");
   pairsCard.addView(SahlTheme.label(this,getString(R.string.ui_1d9782080da6),14,SahlTheme.MUTED));
   pairsCard.addView(SahlTheme.button(this,getString(R.string.ui_2f947e5ef4ca),()->{
@@ -582,6 +605,36 @@ public final class MainActivity extends Activity {
   if(emptySearchLabel!=null)emptySearchLabel.setVisibility(any?View.GONE:View.VISIBLE);
  }
 
+ private void refreshPcCard(){
+  if(pcSummary==null||pcBadge==null||pcBar==null)return;
+  PcStatus cached=PcStatusClient.cached(this);
+  if(cached==null){
+   pcSummary.setText(Tr.t(this,"No PC status yet"));
+   pcBadge.setText(Tr.t(this,googleAccounts.isEmpty()?"Ready":"Refresh"));
+   pcBar.setProgress(0);
+   return;
+  }
+  int pct=cached.overallPercent();
+  pcBar.setProgress(pct);
+  String meta=cached.pcName+"  •  "+pct+"%  •  C: "+String.format(java.util.Locale.US,"%.1f GB",cached.diskFreeGb);
+  pcSummary.setText(meta);
+  if("syncing".equals(cached.overallState)){pcBadge.setText(Tr.t(this,"Syncing"));pcBadge.setTextColor(android.graphics.Color.parseColor("#60A5FA"));}
+  else if("paused".equals(cached.overallState)){pcBadge.setText(Tr.t(this,"Paused"));pcBadge.setTextColor(android.graphics.Color.parseColor("#F59E0B"));}
+  else if("error".equals(cached.overallState)){pcBadge.setText(Tr.t(this,"Attention"));pcBadge.setTextColor(android.graphics.Color.parseColor("#EF4444"));}
+  else{pcBadge.setText(Tr.t(this,"Ready"));pcBadge.setTextColor(android.graphics.Color.parseColor("#2ECC71"));}
+ }
+ private void fetchPcStatusBackground(){
+  if(googleAccounts.isEmpty()){startActivity(new Intent(this,PcMonitorActivity.class));return;}
+  if(pcSummary!=null)pcSummary.setText(Tr.t(this,"Checking Google Drive…"));
+  io.execute(()->{
+   try{
+    PcStatusClient.fetch(getApplicationContext());
+    runOnUiThread(()->{if(!isDestroyed()&&!isFinishing())refreshPcCard();});
+   }catch(Exception ignored){
+    runOnUiThread(()->{if(!isDestroyed()&&!isFinishing())refreshPcCard();});
+   }
+  });
+ }
  private void refreshAccountsTab(){
   updateAccountStatus();
   updateAccountButtons();
