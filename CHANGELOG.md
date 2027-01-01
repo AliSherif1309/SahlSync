@@ -1,3 +1,7 @@
+## 2.1.1
+- **1-Click Dashboard Profile Controls:** Added inline `ON / OFF` switches directly in every Dashboard profile card header (persisting enabled state and cancelling queued/active runs cleanly) plus bulk `Enable All` / `Disable All` buttons in the `Live Cloud Profiles` header.
+- **Non-Destructive Solo Mode:** Added per-card `Solo` / `Exit Solo` buttons and a top Gold `Solo Mode Active` banner with `Restore All Profiles` to temporarily run only one profile while preserving every other profile's saved `enabled` setting.
+
 ## 2.1.0
 - **Unified Sync & Automation Hub (`SahlSyncPC.exe`):** Added a generic **Automations** tab with `desktop/automation_engine.py` to manage, schedule (`Manual`, `On Startup`, `Interval`, `Startup + Interval`), run/stop, and monitor live logs for `.ps1`, `.bat`, `.cmd`, `.vbs`, `.py`, and `.exe` scripts.
 - **Cloud → Local Pull Mode:** Added `pull` sync mode (`PULL` stage) with fast multi-thread `rclone copy --update --fast-list` flags.
