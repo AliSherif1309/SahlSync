@@ -188,7 +188,7 @@ class TestHeartbeatAndRemoteCommands(unittest.TestCase):
         payload = ce.build_heartbeat_payload([p], paused=False, disk_free_gb=64.2, pc_name="TEST-PC")
         self.assertEqual(payload["schema_version"], 1)
         self.assertEqual(payload["pc_name"], "TEST-PC")
-        self.assertEqual(payload["app_version"], "2.1.0")
+        self.assertEqual(payload["app_version"], "2.1.1")
         self.assertEqual(payload["disk_free_gb"], 64.2)
         self.assertEqual(payload["overall_state"], "syncing")
         self.assertFalse(payload["paused"])
@@ -334,6 +334,103 @@ class TestExternalDrivesAndQueueing(unittest.TestCase):
             self.assertEqual(runner.get_profile("e-1").current_action, "Stopped for safe eject")
             runner.resume_drive_sync("HardDisk Ali")
             self.assertFalse(runner.has_ejected_drives())
+
+
+class TestProfileControlsAndSoloMode(unittest.TestCase):
+    def _make_runner(self, tmp: str) -> ce.CloudSyncRunner:
+        runner = ce.CloudSyncRunner(
+            profiles_file=Path(tmp) / "profiles.json",
+            settings_file=Path(tmp) / "settings.json",
+            volume_resolver=lambda _lbl: tmp,
+        )
+        runner.upsert_profile(ce.CloudProfile(id="p-1", name="Alpha", enabled=True, remote_path="gdrive:a", local_path=tmp))
+        runner.upsert_profile(ce.CloudProfile(id="p-2", name="Beta", enabled=True, remote_path="gdrive:b", local_path=tmp))
+        runner.upsert_profile(ce.CloudProfile(id="p-3", name="Gamma", enabled=False, remote_path="gdrive:c", local_path=tmp))
+        return runner
+
+    def test_set_profile_enabled_persists_and_clears_queue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._make_runner(tmp)
+            p1 = runner.get_profile("p-1")
+            p1.percent = 42.0
+            p1.last_status = "syncing"
+            p1.volume_label = "MyUSB"
+            with runner._lock:
+                runner._drive_queues["myusb"] = ce.deque(["p-1", "p-2"])
+
+            self.assertTrue(runner.set_profile_enabled("p-1", False))
+            reloaded = ce.load_profiles(Path(tmp) / "profiles.json")
+            r1 = next(p for p in reloaded if p.id == "p-1")
+            self.assertFalse(r1.enabled)
+            self.assertEqual(r1.last_status, "paused")
+            self.assertEqual(r1.current_action, "Disabled")
+            self.assertEqual(r1.percent, 42.0)
+            self.assertEqual(list(runner._drive_queues["myusb"]), ["p-2"])
+
+            self.assertTrue(runner.set_profile_enabled("p-1", True))
+            reloaded2 = ce.load_profiles(Path(tmp) / "profiles.json")
+            r1b = next(p for p in reloaded2 if p.id == "p-1")
+            self.assertTrue(r1b.enabled)
+            self.assertEqual(r1b.last_status, "idle")
+            self.assertEqual(r1b.current_action, "Enabled — ready")
+
+    def test_set_all_enabled_atomic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._make_runner(tmp)
+            runner.solo_profile_id = "p-1"
+            with runner._lock:
+                runner._drive_queues["usb"] = ce.deque(["p-1", "p-2"])
+            runner.set_all_enabled(False)
+            self.assertIsNone(runner.solo_profile_id)
+            self.assertEqual(len(runner._drive_queues["usb"]), 0)
+            for p in ce.load_profiles(Path(tmp) / "profiles.json"):
+                self.assertFalse(p.enabled)
+                self.assertEqual(p.last_status, "paused")
+                self.assertEqual(p.current_action, "Disabled")
+
+            runner.set_all_enabled(True)
+            for p in ce.load_profiles(Path(tmp) / "profiles.json"):
+                self.assertTrue(p.enabled)
+                self.assertEqual(p.last_status, "idle")
+                self.assertEqual(p.current_action, "Enabled — ready")
+
+    def test_start_and_clear_solo_preserves_other_enabled_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._make_runner(tmp)
+            triggered: list[str] = []
+            runner.trigger_sync = lambda pid, manual=True: (triggered.append(pid) or True)  # type: ignore[method-assign]
+
+            with runner._lock:
+                runner.get_profile("p-2").last_status = "syncing"
+                runner._drive_queues["usb"] = ce.deque(["p-1", "p-2"])
+
+            self.assertTrue(runner.start_solo("p-3"))
+            self.assertEqual(runner.solo_profile_id, "p-3")
+            self.assertEqual(triggered, ["p-3"])
+            self.assertTrue(runner.get_profile("p-3").enabled)
+            # p-1 and p-2 enabled flags MUST remain untouched
+            self.assertTrue(runner.get_profile("p-1").enabled)
+            self.assertTrue(runner.get_profile("p-2").enabled)
+            self.assertEqual(runner.get_profile("p-2").current_action, "Held (Solo mode active)")
+            self.assertEqual(list(runner._drive_queues["usb"]), [])
+
+            summary = runner.overall_summary()
+            self.assertEqual(summary["solo_profile_id"], "p-3")
+            self.assertEqual(summary["solo_profile_name"], "Gamma")
+
+            # trigger_sync_all must ONLY run solo profile
+            triggered.clear()
+            runner.trigger_sync_all()
+            self.assertEqual(triggered, ["p-3"])
+
+            # Clear solo restores held profile without touching enabled flags
+            runner.clear_solo()
+            self.assertIsNone(runner.solo_profile_id)
+            self.assertEqual(runner.get_profile("p-2").last_status, "idle")
+            self.assertEqual(runner.get_profile("p-2").current_action, "Ready")
+            self.assertTrue(runner.get_profile("p-1").enabled)
+            self.assertTrue(runner.get_profile("p-2").enabled)
+            self.assertIsNone(runner.overall_summary()["solo_profile_id"])
 
 
 if __name__ == "__main__":

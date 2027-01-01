@@ -1,4 +1,4 @@
-"""Sahl Sync for PC (v2.1.0) — Premium Emerald & Gold Sync & Automation Hub.
+"""Sahl Sync for PC (v2.1.1) — Premium Emerald & Gold Sync & Automation Hub.
 
 Features:
 - Cloud Sync Engine (rclone + OneDrive Files On-Demand auto-dehydration + External Drive Support)
@@ -28,7 +28,7 @@ import automation_engine as ae
 import cloud_engine as ce
 
 APP = "Sahl Sync"
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 STATE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SahlSync"
 SETTINGS = STATE / "pc.json"
 PAIRING = STATE / "pairing.json"
@@ -838,10 +838,47 @@ class SahlSyncApp(ctk.CTk):
         self.metric_profiles = self._metric_card(metrics, 2, "ACTIVE PROFILES", "0", TEXT)
         self.metric_wifi = self._metric_card(metrics, 3, "PHONE WI-FI SHARE", "OFF", MUTED)
 
-        # Scrollable Profile Cards
+        # Top Solo Mode Banner (shown only when solo_profile_id is active)
+        self.solo_banner = ctk.CTkFrame(
+            page, fg_color="#262010", border_color=GOLD, border_width=1, corner_radius=10
+        )
+        self.solo_banner_lbl = ctk.CTkLabel(
+            self.solo_banner,
+            text="",
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            text_color=GOLD,
+        )
+        self.solo_banner_lbl.pack(side="left", padx=14, pady=9)
+        ctk.CTkButton(
+            self.solo_banner,
+            text="Restore All Profiles",
+            width=146,
+            height=30,
+            fg_color=GOLD,
+            hover_color=GOLD_HOVER,
+            text_color=DARK,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            command=self._clear_solo_mode,
+        ).pack(side="right", padx=12, pady=7)
+
+        # Scrollable Profile Cards section header + bulk Enable/Disable controls
+        self.dash_section_hdr = ctk.CTkFrame(page, fg_color="transparent")
+        self.dash_section_hdr.pack(fill="x", padx=24, pady=(4, 6))
         ctk.CTkLabel(
-            page, text="Live Cloud Profiles", font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=MUTED
-        ).pack(anchor="w", padx=24, pady=(4, 6))
+            self.dash_section_hdr, text="Live Cloud Profiles", font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=MUTED
+        ).pack(side="left")
+        ctk.CTkButton(
+            self.dash_section_hdr, text="Disable All", width=90, height=28,
+            fg_color=CARD, hover_color=CARD_ALT, border_color=BORDER, border_width=1,
+            text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            command=lambda: self._set_all_profiles_enabled(False),
+        ).pack(side="right", padx=(6, 0))
+        ctk.CTkButton(
+            self.dash_section_hdr, text="Enable All", width=86, height=28,
+            fg_color=CARD, hover_color=CARD_ALT, border_color=BORDER, border_width=1,
+            text_color=EMERALD_BRIGHT, font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            command=lambda: self._set_all_profiles_enabled(True),
+        ).pack(side="right")
         self.dash_profiles_scroll = ctk.CTkScrollableFrame(page, fg_color=CANVAS)
         self.dash_profiles_scroll.pack(fill="both", expand=True, padx=20, pady=(0, 14))
 
@@ -902,6 +939,20 @@ class SahlSyncApp(ctk.CTk):
             else:
                 self.dash_eject_btn.pack_forget()
 
+        solo_id = summary.get("solo_profile_id")
+        solo_name = summary.get("solo_profile_name") or ""
+        solo_state = (solo_id, solo_name)
+        if self._last_metrics.get("solo") != solo_state:
+            self._last_metrics["solo"] = solo_state
+            if solo_id:
+                banner_text = (
+                    f"Solo Mode Active — Running ONLY: {solo_name or solo_id} (all other profiles paused)"
+                )
+                self.solo_banner_lbl.configure(text=banner_text)
+                self.solo_banner.pack(fill="x", padx=24, pady=(0, 10), before=self.dash_section_hdr)
+            else:
+                self.solo_banner.pack_forget()
+
         profiles = self.engine.list_profiles()
         if not profiles:
             empty_sig = [("__empty__",)]
@@ -937,12 +988,12 @@ class SahlSyncApp(ctk.CTk):
             self._dash_cards.clear()
             self._dash_card_signature = signature
             for p in profiles:
-                self._dash_cards[p.id] = self._build_profile_card(self.dash_profiles_scroll, p)
+                self._dash_cards[p.id] = self._build_profile_card(self.dash_profiles_scroll, p, solo_id=solo_id)
         else:
             for p in profiles:
                 entry = self._dash_cards.get(p.id)
                 if entry is not None:
-                    self._update_profile_card(entry, p)
+                    self._update_profile_card(entry, p, solo_id=solo_id)
 
     @staticmethod
     def _profile_meta_text(p: ce.CloudProfile) -> str:
@@ -965,9 +1016,11 @@ class SahlSyncApp(ctk.CTk):
             return (p.current_action, TEXT)
         return ("", TEXT)
 
-    def _build_profile_card(self, parent, p: ce.CloudProfile) -> dict:
+    def _build_profile_card(self, parent, p: ce.CloudProfile, solo_id: str | None = None) -> dict:
         fg, bg, pill_text = STATE_COLORS.get(p.last_status, STATE_COLORS["idle"])
-        card = ctk.CTkFrame(parent, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        is_solo = bool(solo_id and solo_id == p.id)
+        card_border = GOLD if is_solo else BORDER
+        card = ctk.CTkFrame(parent, fg_color=CARD, border_color=card_border, border_width=1, corner_radius=14)
         card.pack(fill="x", padx=4, pady=6)
 
         top = ctk.CTkFrame(card, fg_color="transparent")
@@ -994,6 +1047,25 @@ class SahlSyncApp(ctk.CTk):
                 text_color=GOLD, fg_color="#2D2614", corner_radius=6, padx=8, pady=2
             )
             online_lbl.pack(side="left", padx=4)
+
+        enabled_var = tk.BooleanVar(value=bool(p.enabled))
+        sw_text = "ON" if p.enabled else "OFF"
+        sw_color = EMERALD_BRIGHT if p.enabled else MUTED
+        enabled_switch = ctk.CTkSwitch(
+            top,
+            text=sw_text,
+            width=44,
+            switch_width=36,
+            switch_height=18,
+            variable=enabled_var,
+            progress_color=EMERALD,
+            button_color=TEXT,
+            text_color=sw_color,
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            command=lambda pid=p.id, v=enabled_var: self._on_toggle_profile_enabled(pid, v),
+        )
+        enabled_switch.pack(side="right", padx=(10, 0))
+
         pill_lbl = ctk.CTkLabel(
             top, text=pill_text, font=ctk.CTkFont("Segoe UI", 10, "bold"),
             text_color=fg, fg_color=bg, corner_radius=6, padx=8, pady=2
@@ -1037,19 +1109,36 @@ class SahlSyncApp(ctk.CTk):
             btns, text="Trace", width=74, height=30, fg_color=CARD_ALT, hover_color=BORDER,
             text_color=GOLD, font=ctk.CTkFont("Segoe UI", 11),
             command=lambda pid=p.id: self._open_trace(pid),
-        ).pack(side="left")
+        ).pack(side="left", padx=(0, 6))
+        solo_btn = ctk.CTkButton(
+            btns,
+            text="Exit Solo" if is_solo else "Solo",
+            width=82,
+            height=30,
+            fg_color=GOLD if is_solo else CARD_ALT,
+            hover_color=GOLD_HOVER if is_solo else BORDER,
+            text_color=DARK if is_solo else GOLD,
+            font=ctk.CTkFont("Segoe UI", 11, "bold" if is_solo else "normal"),
+            command=lambda pid=p.id: self._toggle_solo_mode(pid),
+        )
+        solo_btn.pack(side="left")
 
         return {
             "card": card,
             "name_lbl": name_lbl,
             "mode_lbl": mode_lbl,
             "online_lbl": online_lbl,
+            "enabled_var": enabled_var,
+            "enabled_switch": enabled_switch,
             "pill_lbl": pill_lbl,
             "bar": bar,
             "meta_lbl": meta_lbl,
             "detail_lbl": detail_lbl,
             "btns": btns,
+            "solo_btn": solo_btn,
             "last_values": {
+                "enabled": bool(p.enabled),
+                "is_solo": is_solo,
                 "pill": (pill_text, fg, bg),
                 "bar_color": bar_color,
                 "bar_val": round(bar_val, 4),
@@ -1058,8 +1147,29 @@ class SahlSyncApp(ctk.CTk):
             },
         }
 
-    def _update_profile_card(self, entry: dict, p: ce.CloudProfile) -> None:
+    def _update_profile_card(self, entry: dict, p: ce.CloudProfile, solo_id: str | None = None) -> None:
         last = entry["last_values"]
+        is_enabled = bool(p.enabled)
+        if last["enabled"] != is_enabled:
+            last["enabled"] = is_enabled
+            entry["enabled_var"].set(is_enabled)
+            entry["enabled_switch"].configure(
+                text="ON" if is_enabled else "OFF",
+                text_color=EMERALD_BRIGHT if is_enabled else MUTED,
+            )
+
+        is_solo = bool(solo_id and solo_id == p.id)
+        if last["is_solo"] != is_solo:
+            last["is_solo"] = is_solo
+            entry["card"].configure(border_color=GOLD if is_solo else BORDER)
+            entry["solo_btn"].configure(
+                text="Exit Solo" if is_solo else "Solo",
+                fg_color=GOLD if is_solo else CARD_ALT,
+                hover_color=GOLD_HOVER if is_solo else BORDER,
+                text_color=DARK if is_solo else GOLD,
+                font=ctk.CTkFont("Segoe UI", 11, "bold" if is_solo else "normal"),
+            )
+
         fg, bg, pill_text = STATE_COLORS.get(p.last_status, STATE_COLORS["idle"])
         pill_key = (pill_text, fg, bg)
         if last["pill"] != pill_key:
@@ -1093,6 +1203,25 @@ class SahlSyncApp(ctk.CTk):
                     entry["detail_lbl"].pack(anchor="w", padx=16, pady=(2, 0), before=entry["btns"])
             else:
                 entry["detail_lbl"].pack_forget()
+
+    def _on_toggle_profile_enabled(self, profile_id: str, var: tk.BooleanVar) -> None:
+        self.engine.set_profile_enabled(profile_id, bool(var.get()))
+        self.refresh_all_views()
+
+    def _set_all_profiles_enabled(self, enabled: bool) -> None:
+        self.engine.set_all_enabled(enabled)
+        self.refresh_all_views()
+
+    def _toggle_solo_mode(self, profile_id: str) -> None:
+        if self.engine.solo_profile_id == profile_id:
+            self.engine.clear_solo()
+        else:
+            self.engine.start_solo(profile_id)
+        self.refresh_all_views()
+
+    def _clear_solo_mode(self) -> None:
+        self.engine.clear_solo()
+        self.refresh_all_views()
 
     def _open_trace(self, profile_id: str) -> None:
         self._selected_profile_id = profile_id

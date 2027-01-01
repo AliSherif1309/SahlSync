@@ -1,4 +1,4 @@
-"""Cloud Sync engine for Sahl Sync for PC (v2.1.0).
+"""Cloud Sync engine for Sahl Sync for PC (v2.1.1).
 
 Wraps rclone with:
 - Native Win32 OneDrive Files On-Demand metadata scanning & dehydration (ctypes, no content reads)
@@ -28,7 +28,7 @@ import time
 from typing import Callable, Optional
 import uuid
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 SENTINEL_NAME = "RCLONE_TEST"
 STATUS_FILE_NAME = "_sahl_pc_status.json"
 COMMAND_FILE_NAME = "_sahl_pc_command.json"
@@ -923,6 +923,7 @@ class CloudSyncRunner:
         self._ejected_drives: set[str] = set()
         self._quota_hit_drives: set[str] = set()
         self._paused = False
+        self.solo_profile_id: Optional[str] = None
         self._stop_event = threading.Event()
         self._scheduler_thread: Optional[threading.Thread] = None
         self._last_heartbeat = 0.0
@@ -1047,6 +1048,128 @@ class CloudSyncRunner:
         with self._lock:
             return bool(self._ejected_drives)
 
+    def set_profile_enabled(self, profile_id: str, enabled: bool) -> bool:
+        """Enable or disable a single profile, cancelling active/queued work when disabled."""
+        proc_to_stop: Optional[subprocess.Popen] = None
+        with self._lock:
+            profile = self.get_profile(profile_id)
+            if not profile:
+                return False
+            profile.enabled = bool(enabled)
+            if not profile.enabled:
+                if self.solo_profile_id == profile_id:
+                    self.solo_profile_id = None
+                ev = self._cancel_events.get(profile_id)
+                if ev:
+                    ev.set()
+                proc_to_stop = self._active_procs.get(profile_id)
+                for q in self._drive_queues.values():
+                    while profile_id in q:
+                        q.remove(profile_id)
+                profile.last_status = "paused"
+                profile.speed_text = ""
+                profile.eta_text = ""
+                profile.current_action = "Disabled"
+            else:
+                if profile.last_status == "paused" or profile.current_action == "Disabled":
+                    profile.last_status = "idle"
+                    profile.current_action = "Enabled — ready"
+            save_profiles(self.profiles, self.profiles_file)
+        if proc_to_stop is not None:
+            try:
+                proc_to_stop.terminate()
+            except OSError:
+                pass
+        self._notify()
+        return True
+
+    def set_all_enabled(self, enabled: bool) -> None:
+        """Enable or disable all profiles in one atomic save."""
+        procs_to_stop: list[subprocess.Popen] = []
+        flag = bool(enabled)
+        with self._lock:
+            if not flag:
+                self.solo_profile_id = None
+                for ev in self._cancel_events.values():
+                    ev.set()
+                procs_to_stop = list(self._active_procs.values())
+                for q in self._drive_queues.values():
+                    q.clear()
+                for p in self.profiles:
+                    p.enabled = False
+                    p.last_status = "paused"
+                    p.speed_text = ""
+                    p.eta_text = ""
+                    p.current_action = "Disabled"
+            else:
+                for p in self.profiles:
+                    p.enabled = True
+                    if p.last_status == "paused" or p.current_action == "Disabled":
+                        p.last_status = "idle"
+                        p.current_action = "Enabled — ready"
+            save_profiles(self.profiles, self.profiles_file)
+        for proc in procs_to_stop:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        self._notify()
+
+    def start_solo(self, profile_id: str) -> bool:
+        """Run ONLY the specified profile without modifying other profiles' enabled flags."""
+        procs_to_stop: list[subprocess.Popen] = []
+        with self._lock:
+            target = self.get_profile(profile_id)
+            if not target:
+                return False
+            self.solo_profile_id = profile_id
+            self._paused = False
+            if not target.enabled:
+                target.enabled = True
+            if target.last_status == "paused" or target.current_action in ("Disabled", "Held (Solo mode active)"):
+                target.last_status = "idle"
+                target.current_action = "Enabled — ready"
+            for q in self._drive_queues.values():
+                if q:
+                    keep = deque(pid for pid in q if pid == profile_id)
+                    q.clear()
+                    q.extend(keep)
+            for p in self.profiles:
+                if p.id == profile_id:
+                    continue
+                ev = self._cancel_events.get(p.id)
+                if ev:
+                    ev.set()
+                proc = self._active_procs.get(p.id)
+                if proc is not None:
+                    procs_to_stop.append(proc)
+                if p.enabled and p.last_status in ("syncing", "queued"):
+                    p.last_status = "paused"
+                    p.speed_text = ""
+                    p.eta_text = ""
+                    p.current_action = "Held (Solo mode active)"
+            save_profiles(self.profiles, self.profiles_file)
+        for proc in procs_to_stop:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        self._notify()
+        self.trigger_sync(profile_id, manual=True)
+        return True
+
+    def clear_solo(self) -> None:
+        """Exit Solo mode and restore held profiles back to ready/idle state."""
+        with self._lock:
+            self.solo_profile_id = None
+            for p in self.profiles:
+                if p.current_action == "Held (Solo mode active)":
+                    if p.enabled:
+                        p.last_status = "idle"
+                    p.current_action = "Ready"
+            save_profiles(self.profiles, self.profiles_file)
+        self._notify()
+
     def overall_summary(self) -> dict:
         with self._lock:
             enabled = [p for p in self.profiles if p.enabled]
@@ -1064,6 +1187,11 @@ class CloudSyncRunner:
                 state = "error"
             else:
                 state = "idle"
+            solo_id = self.solo_profile_id
+            solo_name = ""
+            if solo_id:
+                sp = next((p for p in self.profiles if p.id == solo_id), None)
+                solo_name = sp.name if sp else ""
             return {
                 "state": state,
                 "percent": round(avg_pct, 1),
@@ -1072,6 +1200,8 @@ class CloudSyncRunner:
                 "syncing_count": active_syncing,
                 "error_count": errors,
                 "speed_text": speed,
+                "solo_profile_id": solo_id,
+                "solo_profile_name": solo_name,
             }
 
     def start_scheduler(self) -> None:
@@ -1258,6 +1388,11 @@ class CloudSyncRunner:
         return True
 
     def trigger_sync_all(self) -> None:
+        with self._lock:
+            solo_id = self.solo_profile_id
+        if solo_id:
+            self.trigger_sync(solo_id, manual=True)
+            return
         for p in self.list_profiles():
             if p.enabled:
                 self.trigger_sync(p.id, manual=True)
@@ -1278,9 +1413,13 @@ class CloudSyncRunner:
 
             # Check external drive mount/unmount transitions & schedule due profiles
             if not self.paused:
+                with self._lock:
+                    solo_id = self.solo_profile_id
                 profiles_snapshot = self.list_profiles()
                 for p in profiles_snapshot:
                     if not p.enabled:
+                        continue
+                    if solo_id and p.id != solo_id:
                         continue
                     if p.volume_label:
                         vol_key = p.volume_label.lower()
@@ -1428,6 +1567,9 @@ class CloudSyncRunner:
         try:
             if self.paused:
                 return
+            with self._lock:
+                if self.solo_profile_id and self.solo_profile_id != profile_id:
+                    return
             if profile.volume_label:
                 with self._lock:
                     if profile.volume_label.lower() in self._ejected_drives:
