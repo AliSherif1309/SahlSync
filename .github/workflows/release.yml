@@ -77,6 +77,8 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD || secrets.KEY_PASS }}
           MSAL_CLIENT_ID: ${{ vars.MSAL_CLIENT_ID || '71615e44-4238-43e9-a53e-441e699a2ed3' }}
           MSAL_SIGNATURE: ${{ vars.MSAL_SIGNATURE || 'D7dAFIHlMCL0tzHTRGVYfaUmmic=' }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID || '' }}
+          GOOGLE_REDIRECT_SCHEME: ${{ vars.GOOGLE_REDIRECT_SCHEME || '' }}
           VERSION: ${{ steps.version.outputs.name }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
@@ -112,7 +114,14 @@ jobs:
             echo "Signing certificate hash for Entra (public): $signature"
             exit 1
           fi
-          gradle testDebugUnitTest lintDebug assembleRelease --no-daemon "-PmsalClientId=$MSAL_CLIENT_ID" "-PmsalSignature=$MSAL_SIGNATURE"
+          gradle_args=("-PmsalClientId=$MSAL_CLIENT_ID" "-PmsalSignature=$MSAL_SIGNATURE")
+          if [[ -n "$GOOGLE_CLIENT_ID" ]]; then
+            gradle_args+=("-PgoogleClientId=$GOOGLE_CLIENT_ID")
+          fi
+          if [[ -n "$GOOGLE_REDIRECT_SCHEME" ]]; then
+            gradle_args+=("-PgoogleRedirectScheme=$GOOGLE_REDIRECT_SCHEME")
+          fi
+          gradle testDebugUnitTest lintDebug assembleRelease --no-daemon "${gradle_args[@]}"
           sdk="$ANDROID_HOME/build-tools/36.0.0"
           unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
           mkdir -p out
