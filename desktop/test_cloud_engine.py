@@ -122,7 +122,9 @@ class TestCommandBuilders(unittest.TestCase):
         self.assertIn("--filter-from", cmd)
 
     def test_init_bisync_command_flags(self):
-        cmd = ce.build_bisync_command("rclone.exe", self.profile, self.filter_file, resync=True)
+        cmd = ce.build_bisync_command(
+            "rclone.exe", self.profile, self.filter_file, resync=True, stamp="20260501-120000"
+        )
         self.assertIn("--resync", cmd)
         self.assertIn("--resync-mode", cmd)
         self.assertIn("newer", cmd)
@@ -132,6 +134,27 @@ class TestCommandBuilders(unittest.TestCase):
         self.assertIn("8", cmd)
         self.assertIn("--backup-dir1", cmd)
         self.assertIn("--backup-dir2", cmd)
+        b1 = cmd[cmd.index("--backup-dir1") + 1]
+        b2 = cmd[cmd.index("--backup-dir2") + 1]
+        self.assertFalse(b1.startswith("gdrive:"), f"--backup-dir1 must be local, got {b1}")
+        self.assertIn("20260501-120000", b1)
+        self.assertEqual(b2, "gdrive:Work_Hub/_Archive/20260501-120000")
+
+    def test_bisync_skips_backup_dir2_on_mismatched_remote(self):
+        mismatched = ce.CloudProfile(
+            name="Mismatch",
+            local_path=r"D:\Data\Folder",
+            remote_path="gdrive:Work_Hub/Folder",
+            archive_remote_path="onedrive:Work_Hub/_Archive",
+        )
+        cmd = ce.build_bisync_command(
+            "rclone.exe", mismatched, self.filter_file, resync=False, stamp="20260501-120000"
+        )
+        self.assertIn("--backup-dir1", cmd)
+        b1 = cmd[cmd.index("--backup-dir1") + 1]
+        self.assertFalse(b1.startswith("gdrive:"))
+        self.assertFalse(b1.startswith("onedrive:"))
+        self.assertNotIn("--backup-dir2", cmd)
 
     def test_active_bisync_command_has_resilient_and_no_resync(self):
         cmd = ce.build_bisync_command("rclone.exe", self.profile, self.filter_file, resync=False)
@@ -147,7 +170,7 @@ class TestHeartbeatAndRemoteCommands(unittest.TestCase):
         payload = ce.build_heartbeat_payload([p], paused=False, disk_free_gb=64.2, pc_name="TEST-PC")
         self.assertEqual(payload["schema_version"], 1)
         self.assertEqual(payload["pc_name"], "TEST-PC")
-        self.assertEqual(payload["app_version"], "2.0.1")
+        self.assertEqual(payload["app_version"], "2.0.2")
         self.assertEqual(payload["disk_free_gb"], 64.2)
         self.assertEqual(payload["overall_state"], "syncing")
         self.assertFalse(payload["paused"])
