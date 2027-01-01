@@ -35,6 +35,7 @@ jobs:
           python test_cloud_engine.py
           Pop-Location
           pyinstaller --noconfirm --onefile --windowed --name SahlSyncPC --paths desktop `
+            --icon desktop/sahl_sync.ico --add-data "desktop/sahl_sync.ico;." `
             --hidden-import sahl_sync_lan --hidden-import cloud_engine --hidden-import pystray._win32 `
             --collect-submodules qrcode --collect-data customtkinter desktop/sahl_sync_pc.py
           Get-Item dist/SahlSyncPC.exe
