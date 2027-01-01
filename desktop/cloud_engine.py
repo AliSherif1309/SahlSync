@@ -1,4 +1,4 @@
-"""Cloud Sync engine for Sahl Sync for PC (v2.0.2).
+"""Cloud Sync engine for Sahl Sync for PC (v2.0.3).
 
 Wraps rclone with:
 - Native Win32 OneDrive Files On-Demand metadata scanning & dehydration (ctypes, no content reads)
@@ -27,7 +27,7 @@ import time
 from typing import Callable, Optional
 import uuid
 
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.0.3"
 SENTINEL_NAME = "RCLONE_TEST"
 STATUS_FILE_NAME = "_sahl_pc_status.json"
 COMMAND_FILE_NAME = "_sahl_pc_command.json"

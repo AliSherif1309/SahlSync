@@ -1,3 +1,7 @@
+## 2.0.3
+- Eliminated PC UI flickering by updating Dashboard profile cards, hero metrics, Cloud Sync live trace, and system tray icons in-place with change caching and a 500ms refresh debounce.
+- Embedded a crisp multi-size (16–256px) Emerald & Gold `desktop/sahl_sync.ico` into `SahlSyncPC.exe` via PyInstaller (`--icon` + `--add-data`) with explicit Windows `AppUserModelID`, `iconphoto`, and delayed `wm_iconbitmap` re-application across main window and dialogs.
+
 ## 2.0.2
 - Fixed `rclone bisync` exit code `7` by passing a local same-drive path to `--backup-dir1` instead of a remote `gdrive:` path, and validating that `--backup-dir2` matches the remote prefix of `remote_path`.
 - Added clean `INIT_BISYNC` completion state (`100%`, `idle` / `READY`, `BISYNC_ACTIVE`, `"Two-way sync active"`).

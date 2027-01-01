@@ -170,7 +170,7 @@ class TestHeartbeatAndRemoteCommands(unittest.TestCase):
         payload = ce.build_heartbeat_payload([p], paused=False, disk_free_gb=64.2, pc_name="TEST-PC")
         self.assertEqual(payload["schema_version"], 1)
         self.assertEqual(payload["pc_name"], "TEST-PC")
-        self.assertEqual(payload["app_version"], "2.0.2")
+        self.assertEqual(payload["app_version"], "2.0.3")
         self.assertEqual(payload["disk_free_gb"], 64.2)
         self.assertEqual(payload["overall_state"], "syncing")
         self.assertFalse(payload["paused"])

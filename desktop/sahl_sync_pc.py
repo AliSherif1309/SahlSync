@@ -1,4 +1,4 @@
-"""Sahl Sync for PC (v2.0.2) — Premium Emerald & Gold Cloud + Wi-Fi Sync Suite.
+"""Sahl Sync for PC (v2.0.3) — Premium Emerald & Gold Cloud + Wi-Fi Sync Suite.
 
 Features:
 - Cloud Sync Engine (rclone + OneDrive Files On-Demand auto-dehydration)
@@ -26,7 +26,7 @@ import customtkinter as ctk
 import cloud_engine as ce
 
 APP = "Sahl Sync"
-VERSION = "2.0.2"
+VERSION = "2.0.3"
 STATE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SahlSync"
 SETTINGS = STATE / "pc.json"
 PAIRING = STATE / "pairing.json"
@@ -154,6 +154,7 @@ class ProfileDialog(ctk.CTkToplevel):
         self.transient(parent)
         self.grab_set()
         apply_dark_title_bar(self)
+        apply_window_icon(self)
 
         scroll = ctk.CTkScrollableFrame(self, fg_color=CANVAS)
         scroll.pack(fill="both", expand=True, padx=18, pady=(16, 8))
@@ -323,28 +324,90 @@ class ProfileDialog(ctk.CTkToplevel):
         self.destroy()
 
 
+def _resolve_icon_path() -> Path | None:
+    """Resolve sahl_sync.ico from PyInstaller bundle, source folder, or STATE fallback."""
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        candidates.append(Path(sys._MEIPASS) / "sahl_sync.ico")  # type: ignore[attr-defined]
+    candidates.append(Path(__file__).with_name("sahl_sync.ico"))
+    for path in candidates:
+        if path.is_file():
+            return path
+    return _ensure_app_icon()
+
+
 def _ensure_app_icon() -> Path | None:
-    """Generate a crisp Emerald & Gold .ico file in STATE for the window titlebar and taskbar."""
+    """Generate a crisp Emerald & Gold .ico file in STATE as a fallback."""
     ico_path = STATE / "sahl_sync.ico"
     try:
+        import math
         from PIL import Image, ImageDraw
 
         STATE.mkdir(parents=True, exist_ok=True)
-        size = 256
+        size = 512
         img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
-        draw.ellipse((8, 8, 248, 248), fill=EMERALD_BRIGHT)
-        draw.ellipse((52, 52, 204, 204), fill=CANVAS)
-        draw.arc((78, 70, 178, 138), 180, 360, fill=GOLD, width=20)
-        draw.arc((78, 118, 178, 186), 0, 180, fill=GOLD, width=20)
-        img.save(
-            ico_path,
-            format="ICO",
-            sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
-        )
+        draw.rounded_rectangle((16, 16, size - 16, size - 16), radius=112, fill="#0B3D32", outline=GOLD, width=18)
+        draw.rounded_rectangle((58, 58, size - 58, size - 58), radius=82, fill=EMERALD)
+        cx, cy = size // 2, size // 2
+        draw.ellipse((cx - 152, cy - 152, cx + 152, cy + 152), fill="#0B3D32")
+        r_arc, w_arc = 102, 30
+        bbox = (cx - r_arc, cy - r_arc, cx + r_arc, cy + r_arc)
+        draw.arc(bbox, start=205, end=342, fill=GOLD, width=w_arc)
+        draw.arc(bbox, start=25, end=162, fill=GOLD, width=w_arc)
+        for angle_deg in (342, 162):
+            a = math.radians(angle_deg)
+            px = cx + (r_arc - w_arc * 0.45) * math.cos(a)
+            py = cy + (r_arc - w_arc * 0.45) * math.sin(a)
+            tx, ty = -math.sin(a), math.cos(a)
+            nx, ny = math.cos(a), math.sin(a)
+            s = 50
+            draw.polygon([
+                (px + tx * s * 0.95, py + ty * s * 0.95),
+                (px - tx * s * 0.35 + nx * s * 0.72, py - ty * s * 0.35 + ny * s * 0.72),
+                (px - tx * s * 0.35 - nx * s * 0.72, py - ty * s * 0.35 - ny * s * 0.72),
+            ], fill=GOLD)
+        draw.ellipse((cx - 20, cy - 20, cx + 20, cy + 20), fill=GOLD)
+        sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+        frames = [img.resize(sz, Image.LANCZOS) for sz in sizes]
+        frames[-1].save(ico_path, format="ICO", append_images=frames[:-1], sizes=sizes)
         return ico_path
     except Exception:
         return None
+
+
+def apply_window_icon(window, ico_path: Path | None = None, *, propagate: bool = False) -> None:
+    """Apply embedded .ico via both wm_iconbitmap and iconphoto, beating CTk's 200ms timer."""
+    try:
+        resolved = ico_path or _resolve_icon_path()
+        if not resolved or not resolved.is_file():
+            return
+        path_str = str(resolved)
+        try:
+            window.wm_iconbitmap(path_str)
+        except Exception:
+            pass
+        try:
+            from PIL import Image, ImageTk
+
+            img = Image.open(resolved).convert("RGBA").resize((64, 64), Image.LANCZOS)
+            photo = ImageTk.PhotoImage(img)
+            window._icon_photo = photo
+            window.iconphoto(propagate, photo)
+        except Exception:
+            pass
+        for delay_ms in (250, 600):
+            window.after(delay_ms, lambda w=window, p=path_str: _reapply_iconbitmap(w, p))
+    except Exception:
+        pass
+
+
+def _reapply_iconbitmap(window, path_str: str) -> None:
+    try:
+        if window.winfo_exists():
+            window.wm_iconbitmap(path_str)
+    except Exception:
+        pass
 
 
 class SahlSyncApp(ctk.CTk):
@@ -357,14 +420,8 @@ class SahlSyncApp(ctk.CTk):
         self.configure(fg_color=CANVAS)
         self.protocol("WM_DELETE_WINDOW", self.hide)
         apply_dark_title_bar(self)
-        try:
-            ico_path = _ensure_app_icon()
-            if ico_path and ico_path.is_file():
-                self.iconbitmap(str(ico_path))
-                # Re-apply after CustomTkinter's delayed default icon override
-                self.after(250, lambda p=str(ico_path): self._apply_window_icon(p))
-        except Exception:
-            pass
+        self._icon_photo = None
+        apply_window_icon(self, propagate=True)
 
         # LAN state
         self.lan_settings = load_lan_settings()
@@ -379,6 +436,14 @@ class SahlSyncApp(ctk.CTk):
         self._selected_profile_id: str | None = None
         self._qr_image_ref = None
         self._refresh_pending = False
+        # Zero-flicker widget & state caches
+        self._dash_cards: dict[str, dict] = {}
+        self._dash_card_signature: list[tuple] = []
+        self._last_metrics: dict[str, object] = {}
+        self._last_trace_key: tuple | None = None
+        self._last_tray_key: tuple | None = None
+        self._last_sb_key: tuple | None = None
+        self._last_lan_activity: str | None = None
 
         # Cloud engine
         self.engine = ce.CloudSyncRunner(on_update=self._schedule_ui_refresh)
@@ -532,69 +597,72 @@ class SahlSyncApp(ctk.CTk):
     def _render_dashboard(self) -> None:
         summary = self.engine.overall_summary()
         disk_gb = ce.get_free_disk_gb("C:\\" if os.name == "nt" else "/")
-        self.metric_overall.configure(text=f"{summary['percent']:.0f}%")
-        self.metric_disk.configure(text=f"{disk_gb:.1f} GB")
-        self.metric_profiles.configure(text=str(summary["active_profiles"]))
-        if self.lan_worker:
-            self.metric_wifi.configure(text="SHARING", text_color=GOLD)
-        else:
-            self.metric_wifi.configure(text="OFF", text_color=MUTED)
-        self.dash_pause_btn.configure(text="Resume Cloud" if self.engine.paused else "Pause Cloud")
+        overall_txt = f"{summary['percent']:.0f}%"
+        disk_txt = f"{disk_gb:.1f} GB"
+        profiles_txt = str(summary["active_profiles"])
+        wifi_val = ("SHARING", GOLD) if self.lan_worker else ("OFF", MUTED)
+        pause_txt = "Resume Cloud" if self.engine.paused else "Pause Cloud"
 
-        for child in self.dash_profiles_scroll.winfo_children():
-            child.destroy()
+        if self._last_metrics.get("overall") != overall_txt:
+            self._last_metrics["overall"] = overall_txt
+            self.metric_overall.configure(text=overall_txt)
+        if self._last_metrics.get("disk") != disk_txt:
+            self._last_metrics["disk"] = disk_txt
+            self.metric_disk.configure(text=disk_txt)
+        if self._last_metrics.get("profiles") != profiles_txt:
+            self._last_metrics["profiles"] = profiles_txt
+            self.metric_profiles.configure(text=profiles_txt)
+        if self._last_metrics.get("wifi") != wifi_val:
+            self._last_metrics["wifi"] = wifi_val
+            self.metric_wifi.configure(text=wifi_val[0], text_color=wifi_val[1])
+        if self._last_metrics.get("pause") != pause_txt:
+            self._last_metrics["pause"] = pause_txt
+            self.dash_pause_btn.configure(text=pause_txt)
+
         profiles = self.engine.list_profiles()
         if not profiles:
-            empty = ctk.CTkFrame(
-                self.dash_profiles_scroll, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14
-            )
-            empty.pack(fill="x", padx=4, pady=8)
-            ctk.CTkLabel(
-                empty, text="No Cloud Sync Profiles Yet",
-                font=ctk.CTkFont("Segoe UI", 16, "bold"), text_color=GOLD
-            ).pack(pady=(24, 6))
-            ctk.CTkLabel(
-                empty,
-                text="Connect OneDrive or any local folder to Google Drive with optional Files On-Demand auto-dehydration.",
-                text_color=MUTED, wraplength=480, justify="center"
-            ).pack(pady=(0, 14))
-            ctk.CTkButton(
-                empty, text="+ Add Your First Cloud Sync Profile", fg_color=GOLD, hover_color=GOLD_HOVER,
-                text_color=DARK, font=ctk.CTkFont("Segoe UI", 13, "bold"), height=38,
-                command=lambda: ProfileDialog(self, None, self._save_profile),
-            ).pack(pady=(0, 24))
+            empty_sig = [("__empty__",)]
+            if self._dash_card_signature != empty_sig:
+                for child in self.dash_profiles_scroll.winfo_children():
+                    child.destroy()
+                self._dash_cards.clear()
+                self._dash_card_signature = empty_sig
+                empty = ctk.CTkFrame(
+                    self.dash_profiles_scroll, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14
+                )
+                empty.pack(fill="x", padx=4, pady=8)
+                ctk.CTkLabel(
+                    empty, text="No Cloud Sync Profiles Yet",
+                    font=ctk.CTkFont("Segoe UI", 16, "bold"), text_color=GOLD
+                ).pack(pady=(24, 6))
+                ctk.CTkLabel(
+                    empty,
+                    text="Connect OneDrive or any local folder to Google Drive with optional Files On-Demand auto-dehydration.",
+                    text_color=MUTED, wraplength=480, justify="center"
+                ).pack(pady=(0, 14))
+                ctk.CTkButton(
+                    empty, text="+ Add Your First Cloud Sync Profile", fg_color=GOLD, hover_color=GOLD_HOVER,
+                    text_color=DARK, font=ctk.CTkFont("Segoe UI", 13, "bold"), height=38,
+                    command=lambda: ProfileDialog(self, None, self._save_profile),
+                ).pack(pady=(0, 24))
             return
 
-        for p in profiles:
-            self._build_profile_card(self.dash_profiles_scroll, p)
+        signature = [(p.id, p.name, p.mode, p.online_only_dehydrate) for p in profiles]
+        if signature != self._dash_card_signature:
+            for child in self.dash_profiles_scroll.winfo_children():
+                child.destroy()
+            self._dash_cards.clear()
+            self._dash_card_signature = signature
+            for p in profiles:
+                self._dash_cards[p.id] = self._build_profile_card(self.dash_profiles_scroll, p)
+        else:
+            for p in profiles:
+                entry = self._dash_cards.get(p.id)
+                if entry is not None:
+                    self._update_profile_card(entry, p)
 
-    def _build_profile_card(self, parent, p: ce.CloudProfile) -> None:
-        fg, bg, pill_text = STATE_COLORS.get(p.last_status, STATE_COLORS["idle"])
-        card = ctk.CTkFrame(parent, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
-        card.pack(fill="x", padx=4, pady=6)
-
-        top = ctk.CTkFrame(card, fg_color="transparent")
-        top.pack(fill="x", padx=16, pady=(12, 4))
-        ctk.CTkLabel(top, text=p.name, font=ctk.CTkFont("Segoe UI", 15, "bold"), text_color=TEXT).pack(side="left")
-        mode_lbl = "Two-Way" if p.mode == "two_way" else "One-Way"
-        ctk.CTkLabel(
-            top, text=mode_lbl, font=ctk.CTkFont("Segoe UI", 10, "bold"),
-            text_color=TEXT, fg_color=CARD_ALT, corner_radius=6, padx=8, pady=2
-        ).pack(side="left", padx=(10, 4))
-        if p.online_only_dehydrate:
-            ctk.CTkLabel(
-                top, text="Online-Only", font=ctk.CTkFont("Segoe UI", 10, "bold"),
-                text_color=GOLD, fg_color="#2D2614", corner_radius=6, padx=8, pady=2
-            ).pack(side="left", padx=4)
-        ctk.CTkLabel(
-            top, text=pill_text, font=ctk.CTkFont("Segoe UI", 10, "bold"),
-            text_color=fg, fg_color=bg, corner_radius=6, padx=8, pady=2
-        ).pack(side="right")
-
-        bar = ctk.CTkProgressBar(card, height=8, progress_color=GOLD if p.last_status == "syncing" else EMERALD, fg_color="#1A2E33")
-        bar.pack(fill="x", padx=16, pady=(6, 6))
-        bar.set(max(0.0, min(1.0, p.percent / 100.0)))
-
+    @staticmethod
+    def _profile_meta_text(p: ce.CloudProfile) -> str:
         meta_parts = [f"{p.percent:.0f}%", p.stage]
         if p.total_gb > 0:
             meta_parts.append(f"{p.uploaded_gb:.2f} / {p.total_gb:.2f} GB")
@@ -604,18 +672,64 @@ class SahlSyncApp(ctk.CTk):
             meta_parts.append(p.speed_text)
         if p.eta_text:
             meta_parts.append(f"ETA {p.eta_text}")
-        ctk.CTkLabel(
-            card, text="  •  ".join(meta_parts), text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11)
-        ).pack(anchor="w", padx=16)
+        return "  •  ".join(meta_parts)
 
+    @staticmethod
+    def _profile_detail(p: ce.CloudProfile) -> tuple[str, str]:
         if p.last_error:
-            ctk.CTkLabel(
-                card, text=f"⚠ {p.last_error}", text_color=CORAL, font=ctk.CTkFont("Segoe UI", 11), wraplength=660, justify="left"
-            ).pack(anchor="w", padx=16, pady=(2, 0))
-        elif p.current_action:
-            ctk.CTkLabel(
-                card, text=p.current_action, text_color=TEXT, font=ctk.CTkFont("Segoe UI", 11)
-            ).pack(anchor="w", padx=16, pady=(2, 0))
+            return (f"⚠ {p.last_error}", CORAL)
+        if p.current_action:
+            return (p.current_action, TEXT)
+        return ("", TEXT)
+
+    def _build_profile_card(self, parent, p: ce.CloudProfile) -> dict:
+        fg, bg, pill_text = STATE_COLORS.get(p.last_status, STATE_COLORS["idle"])
+        card = ctk.CTkFrame(parent, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        card.pack(fill="x", padx=4, pady=6)
+
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=16, pady=(12, 4))
+        name_lbl = ctk.CTkLabel(top, text=p.name, font=ctk.CTkFont("Segoe UI", 15, "bold"), text_color=TEXT)
+        name_lbl.pack(side="left")
+        mode_text = "Two-Way" if p.mode == "two_way" else "One-Way"
+        mode_lbl = ctk.CTkLabel(
+            top, text=mode_text, font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=TEXT, fg_color=CARD_ALT, corner_radius=6, padx=8, pady=2
+        )
+        mode_lbl.pack(side="left", padx=(10, 4))
+        online_lbl: ctk.CTkLabel | None = None
+        if p.online_only_dehydrate:
+            online_lbl = ctk.CTkLabel(
+                top, text="Online-Only", font=ctk.CTkFont("Segoe UI", 10, "bold"),
+                text_color=GOLD, fg_color="#2D2614", corner_radius=6, padx=8, pady=2
+            )
+            online_lbl.pack(side="left", padx=4)
+        pill_lbl = ctk.CTkLabel(
+            top, text=pill_text, font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=fg, fg_color=bg, corner_radius=6, padx=8, pady=2
+        )
+        pill_lbl.pack(side="right")
+
+        bar_color = GOLD if p.last_status == "syncing" else EMERALD
+        bar_val = max(0.0, min(1.0, p.percent / 100.0))
+        bar = ctk.CTkProgressBar(card, height=8, progress_color=bar_color, fg_color="#1A2E33")
+        bar.pack(fill="x", padx=16, pady=(6, 6))
+        bar.set(bar_val)
+
+        meta_text = self._profile_meta_text(p)
+        meta_lbl = ctk.CTkLabel(
+            card, text=meta_text, text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11)
+        )
+        meta_lbl.pack(anchor="w", padx=16)
+
+        detail_text, detail_color = self._profile_detail(p)
+        detail_lbl = ctk.CTkLabel(
+            card, text=detail_text, text_color=detail_color, font=ctk.CTkFont("Segoe UI", 11),
+            wraplength=660, justify="left"
+        )
+        detail_lbl.pack(anchor="w", padx=16, pady=(2, 0))
+        if not detail_text:
+            detail_lbl.pack_forget()
 
         btns = ctk.CTkFrame(card, fg_color="transparent")
         btns.pack(fill="x", padx=16, pady=(8, 12))
@@ -634,6 +748,61 @@ class SahlSyncApp(ctk.CTk):
             text_color=GOLD, font=ctk.CTkFont("Segoe UI", 11),
             command=lambda pid=p.id: self._open_trace(pid),
         ).pack(side="left")
+
+        return {
+            "card": card,
+            "name_lbl": name_lbl,
+            "mode_lbl": mode_lbl,
+            "online_lbl": online_lbl,
+            "pill_lbl": pill_lbl,
+            "bar": bar,
+            "meta_lbl": meta_lbl,
+            "detail_lbl": detail_lbl,
+            "btns": btns,
+            "last_values": {
+                "pill": (pill_text, fg, bg),
+                "bar_color": bar_color,
+                "bar_val": round(bar_val, 4),
+                "meta": meta_text,
+                "detail": (detail_text, detail_color),
+            },
+        }
+
+    def _update_profile_card(self, entry: dict, p: ce.CloudProfile) -> None:
+        last = entry["last_values"]
+        fg, bg, pill_text = STATE_COLORS.get(p.last_status, STATE_COLORS["idle"])
+        pill_key = (pill_text, fg, bg)
+        if last["pill"] != pill_key:
+            last["pill"] = pill_key
+            entry["pill_lbl"].configure(text=pill_text, text_color=fg, fg_color=bg)
+
+        bar_color = GOLD if p.last_status == "syncing" else EMERALD
+        if last["bar_color"] != bar_color:
+            last["bar_color"] = bar_color
+            entry["bar"].configure(progress_color=bar_color)
+
+        bar_val = max(0.0, min(1.0, p.percent / 100.0))
+        bar_val_r = round(bar_val, 4)
+        if last["bar_val"] != bar_val_r:
+            last["bar_val"] = bar_val_r
+            entry["bar"].set(bar_val)
+
+        meta_text = self._profile_meta_text(p)
+        if last["meta"] != meta_text:
+            last["meta"] = meta_text
+            entry["meta_lbl"].configure(text=meta_text)
+
+        detail_key = self._profile_detail(p)
+        if last["detail"] != detail_key:
+            was_empty = not last["detail"][0]
+            last["detail"] = detail_key
+            detail_text, detail_color = detail_key
+            if detail_text:
+                entry["detail_lbl"].configure(text=detail_text, text_color=detail_color)
+                if was_empty:
+                    entry["detail_lbl"].pack(anchor="w", padx=16, pady=(2, 0), before=entry["btns"])
+            else:
+                entry["detail_lbl"].pack_forget()
 
     def _open_trace(self, profile_id: str) -> None:
         self._selected_profile_id = profile_id
@@ -750,21 +919,44 @@ class SahlSyncApp(ctk.CTk):
     def _render_cloud_page(self) -> None:
         profiles = self.engine.list_profiles()
         if not profiles:
+            trace_key = ("__empty__",)
+            if trace_key == self._last_trace_key:
+                return
+            self._last_trace_key = trace_key
             self.cloud_selector.configure(values=["(No profiles)"])
             self.cloud_selector.set("(No profiles)")
             self.trace_box.delete("1.0", "end")
             self.trace_box.insert("1.0", "No cloud profiles configured yet.\nClick '+ Add Profile' to start.\n")
             return
-        labels = [f"{p.name} ({p.stage})" for p in profiles]
-        self.cloud_selector.configure(values=labels)
+        labels = tuple(f"{p.name} ({p.stage})" for p in profiles)
         current = next((p for p in profiles if p.id == self._selected_profile_id), profiles[0])
         self._selected_profile_id = current.id
-        self.cloud_selector.set(f"{current.name} ({current.stage})")
         logs = self.engine.get_logs(current.id)
+        trace_key = (current.id, len(logs), logs[-1] if logs else "", labels)
+        if trace_key == self._last_trace_key:
+            return
+        prev_key = self._last_trace_key
+        prev_profile_id = prev_key[0] if prev_key and len(prev_key) == 4 else None
+        prev_labels = prev_key[3] if prev_key and len(prev_key) == 4 else None
+        self._last_trace_key = trace_key
+
+        if labels != prev_labels:
+            self.cloud_selector.configure(values=list(labels))
+        selected_label = f"{current.name} ({current.stage})"
+        if self.cloud_selector.get() != selected_label:
+            self.cloud_selector.set(selected_label)
+
+        switched_profile = prev_profile_id != current.id
+        try:
+            at_bottom = self.trace_box.yview()[1] >= 0.95
+        except Exception:
+            at_bottom = True
+
         text = "\n".join(logs) if logs else f"Ready — {current.local_path}  ↔  {current.remote_path}\n"
         self.trace_box.delete("1.0", "end")
         self.trace_box.insert("1.0", text)
-        self.trace_box.see("end")
+        if switched_profile or at_bottom:
+            self.trace_box.see("end")
 
     # ------------------------------------------------------------------
     # Page 3: Phone Wi-Fi Sync (100% compatible with sahl_sync_lan.py)
@@ -1186,7 +1378,7 @@ class SahlSyncApp(ctk.CTk):
         if self._refresh_pending:
             return
         self._refresh_pending = True
-        self.after(200, self._run_ui_refresh)
+        self.after(500, self._run_ui_refresh)
 
     def _run_ui_refresh(self) -> None:
         self._refresh_pending = False
@@ -1196,7 +1388,6 @@ class SahlSyncApp(ctk.CTk):
         summary = self.engine.overall_summary()
         state = summary["state"]
         fg, _bg, _lbl = STATE_COLORS.get(state, STATE_COLORS["idle"])
-        self.sb_dot.configure(text_color=fg)
         if state == "syncing":
             txt = f"{summary['percent']:.0f}% syncing"
         elif state == "paused":
@@ -1207,7 +1398,11 @@ class SahlSyncApp(ctk.CTk):
             txt = "Wi-Fi sharing"
         else:
             txt = "All idle"
-        self.sb_status.configure(text=txt)
+        sb_key = (fg, txt)
+        if sb_key != self._last_sb_key:
+            self._last_sb_key = sb_key
+            self.sb_dot.configure(text_color=fg)
+            self.sb_status.configure(text=txt)
 
         if self._active_page == "dashboard":
             self._render_dashboard()
@@ -1219,20 +1414,15 @@ class SahlSyncApp(ctk.CTk):
         if self.lan_worker and STATUS.is_file():
             try:
                 data = json.loads(STATUS.read_text(encoding="utf-8"))
-                self.lan_activity_lbl.configure(
-                    text=f"Live ({data.get('time', '')}): {data.get('message', '')}"
-                )
+                msg = f"Live ({data.get('time', '')}): {data.get('message', '')}"
+                if msg != self._last_lan_activity:
+                    self._last_lan_activity = msg
+                    self.lan_activity_lbl.configure(text=msg)
             except (OSError, ValueError):
                 pass
         if self._active_page == "dashboard":
             self._render_dashboard()
         self.after(2500, self._periodic_tick)
-
-    def _apply_window_icon(self, ico_path: str) -> None:
-        try:
-            self.iconbitmap(ico_path)
-        except Exception:
-            pass
 
     def _tray_image(self):
         from PIL import Image, ImageDraw
@@ -1285,6 +1475,15 @@ class SahlSyncApp(ctk.CTk):
         if not self.tray:
             return
         summary = self.engine.overall_summary()
+        tray_key = (
+            summary["state"],
+            int(round(summary["percent"])),
+            summary["speed_text"],
+            bool(self.lan_worker),
+        )
+        if tray_key == self._last_tray_key:
+            return
+        self._last_tray_key = tray_key
         tip = f"{APP}: {summary['percent']:.0f}%"
         if summary["speed_text"]:
             tip += f" • {summary['speed_text']}"
@@ -1327,6 +1526,11 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "serve":
         serve(sys.argv[2:])
         return
+    if os.name == "nt":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SahlApps.SahlSync.PC.2")
+        except Exception:
+            pass
     app = SahlSyncApp(minimized="--minimized" in sys.argv[1:])
     app.mainloop()
 
