@@ -33,10 +33,11 @@ jobs:
           Push-Location desktop
           python test_sahl_sync_lan.py
           python test_cloud_engine.py
+          python test_automation_engine.py
           Pop-Location
           pyinstaller --noconfirm --onefile --windowed --name SahlSyncPC --paths desktop `
             --icon desktop/sahl_sync.ico --add-data "desktop/sahl_sync.ico;." `
-            --hidden-import sahl_sync_lan --hidden-import cloud_engine --hidden-import pystray._win32 `
+            --hidden-import sahl_sync_lan --hidden-import cloud_engine --hidden-import automation_engine --hidden-import pystray._win32 `
             --collect-submodules qrcode --collect-data customtkinter desktop/sahl_sync_pc.py
           Get-Item dist/SahlSyncPC.exe
       - uses: actions/upload-artifact@v4

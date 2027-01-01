@@ -1,3 +1,9 @@
+## 2.1.0
+- **Unified Sync & Automation Hub (`SahlSyncPC.exe`):** Added a generic **Automations** tab with `desktop/automation_engine.py` to manage, schedule (`Manual`, `On Startup`, `Interval`, `Startup + Interval`), run/stop, and monitor live logs for `.ps1`, `.bat`, `.cmd`, `.vbs`, `.py`, and `.exe` scripts.
+- **Cloud → Local Pull Mode:** Added `pull` sync mode (`PULL` stage) with fast multi-thread `rclone copy --update --fast-list` flags.
+- **External Drive Support:** Added native Win32 volume-label detection (`list_mounted_volumes`, `find_drive_by_volume_label`), automatic `relative_path` resolution when drive letters change, strict per-drive sequential FIFO queueing, graceful `"unplugged"` status handling, Google Drive daily upload quota detection (exit 7 / rate-limit logs), and 1-click **Stop Drive Sync (Safe Eject)** from both the Dashboard and System Tray.
+- **Android Companion Compatibility:** Added `pull` mode pill plus `queued` and `unplugged` status badges in `PcMonitorActivity`.
+
 ## 2.0.3
 - Eliminated PC UI flickering by updating Dashboard profile cards, hero metrics, Cloud Sync live trace, and system tray icons in-place with change caching and a 500ms refresh debounce.
 - Embedded a crisp multi-size (16–256px) Emerald & Gold `desktop/sahl_sync.ico` into `SahlSyncPC.exe` via PyInstaller (`--icon` + `--add-data`) with explicit Windows `AppUserModelID`, `iconphoto`, and delayed `wm_iconbitmap` re-application across main window and dialogs.

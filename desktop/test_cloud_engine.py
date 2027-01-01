@@ -50,6 +50,7 @@ class TestOverallProgress(unittest.TestCase):
         self.assertEqual(ce.compute_overall_progress("BISYNC_ACTIVE", batch_percent=88), 88.0)
         self.assertEqual(ce.compute_overall_progress("BISYNC_ACTIVE", batch_percent=140), 100.0)
         self.assertEqual(ce.compute_overall_progress("ONE_WAY", batch_percent=-10), 0.0)
+        self.assertEqual(ce.compute_overall_progress("PULL", batch_percent=63.5), 63.5)
 
 
 class TestFiltersAndProfiles(unittest.TestCase):
@@ -163,6 +164,23 @@ class TestCommandBuilders(unittest.TestCase):
         self.assertNotIn("--resync", cmd)
         self.assertIn("--check-access", cmd)
 
+    def test_pull_command_flags(self):
+        cmd = ce.build_pull_command("rclone.exe", self.profile, self.filter_file, local_path=r"F:\Mirror")
+        self.assertEqual(cmd[1], "copy")
+        self.assertEqual(cmd[2], "gdrive:Work_Hub/Folder")
+        self.assertEqual(cmd[3], r"F:\Mirror")
+        self.assertIn("--update", cmd)
+        self.assertIn("--fast-list", cmd)
+        self.assertIn("--multi-thread-streams", cmd)
+        self.assertIn("--buffer-size", cmd)
+        self.assertIn("--order-by", cmd)
+        self.assertIn("--drive-skip-gdocs", cmd)
+
+    def test_one_way_command_has_fast_list(self):
+        cmd = ce.build_one_way_command("rclone.exe", self.profile, self.filter_file, local_path=r"G:\Backup")
+        self.assertEqual(cmd[2], r"G:\Backup")
+        self.assertIn("--fast-list", cmd)
+
 
 class TestHeartbeatAndRemoteCommands(unittest.TestCase):
     def test_heartbeat_payload_schema(self):
@@ -170,7 +188,7 @@ class TestHeartbeatAndRemoteCommands(unittest.TestCase):
         payload = ce.build_heartbeat_payload([p], paused=False, disk_free_gb=64.2, pc_name="TEST-PC")
         self.assertEqual(payload["schema_version"], 1)
         self.assertEqual(payload["pc_name"], "TEST-PC")
-        self.assertEqual(payload["app_version"], "2.0.3")
+        self.assertEqual(payload["app_version"], "2.1.0")
         self.assertEqual(payload["disk_free_gb"], 64.2)
         self.assertEqual(payload["overall_state"], "syncing")
         self.assertFalse(payload["paused"])
@@ -201,6 +219,121 @@ class TestPlaceholderScannerFallback(unittest.TestCase):
             self.assertEqual(stats["total_files"], 2)
             self.assertEqual(stats["total_bytes"], 15)
             self.assertGreaterEqual(stats["total_dirs"], 1)
+
+
+class TestExternalDrivesAndQueueing(unittest.TestCase):
+    def test_resolve_profile_local_path(self):
+        p_internal = ce.CloudProfile(local_path=r"C:\Data\Docs")
+        path, root = ce.resolve_profile_local_path(p_internal)
+        self.assertEqual(path, Path(r"C:\Data\Docs"))
+        self.assertIsNone(root)
+
+        p_ext = ce.CloudProfile(
+            mode="pull",
+            volume_label="HardDisk Ali",
+            relative_path=r"\01_Work_Live_Mirror\Obsidian_Work/",
+            local_path=r"F:\01_Work_Live_Mirror\Obsidian_Work",
+        ).normalized()
+        self.assertEqual(p_ext.stage, "PULL")
+        self.assertEqual(p_ext.relative_path, r"01_Work_Live_Mirror\Obsidian_Work")
+
+        path, root = ce.resolve_profile_local_path(p_ext, volume_resolver=lambda lbl: "G:\\" if lbl == "HardDisk Ali" else None)
+        self.assertEqual(root, "G:\\")
+        self.assertEqual(path, Path("G:\\") / r"01_Work_Live_Mirror\Obsidian_Work")
+
+        missing_path, missing_root = ce.resolve_profile_local_path(p_ext, volume_resolver=lambda _lbl: None)
+        self.assertIsNone(missing_path)
+        self.assertIsNone(missing_root)
+
+    def test_unplugged_drive_status_and_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfile = Path(tmp) / "profiles.json"
+            sfile = Path(tmp) / "settings.json"
+            runner = ce.CloudSyncRunner(profiles_file=pfile, settings_file=sfile, volume_resolver=lambda _lbl: None)
+            ext = ce.CloudProfile(
+                id="ext-1",
+                name="Ext Job",
+                mode="pull",
+                volume_label="MyUSB",
+                relative_path="Work",
+                remote_path="gdrive:Work",
+            )
+            runner.upsert_profile(ext)
+            self.assertFalse(runner.trigger_sync("ext-1", manual=True))
+            self.assertEqual(runner.get_profile("ext-1").last_status, "unplugged")
+            summary = runner.overall_summary()
+            self.assertEqual(summary["error_count"], 0)
+            self.assertEqual(summary["state"], "idle")
+
+    def test_sequential_per_drive_queue_fifo(self):
+        import threading
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pfile = Path(tmp) / "profiles.json"
+            sfile = Path(tmp) / "settings.json"
+            runner = ce.CloudSyncRunner(profiles_file=pfile, settings_file=sfile, volume_resolver=lambda _lbl: tmp)
+            for idx in (1, 2, 3):
+                runner.upsert_profile(
+                    ce.CloudProfile(
+                        id=f"q-{idx}",
+                        name=f"Job {idx}",
+                        mode="pull",
+                        volume_label="MyUSB",
+                        relative_path=f"dir{idx}",
+                        remote_path=f"gdrive:dir{idx}",
+                    )
+                )
+
+            order: list[str] = []
+            active = 0
+            max_active = 0
+            guard = threading.Lock()
+            done_event = threading.Event()
+
+            def fake_run(pid: str):
+                nonlocal active, max_active
+                with guard:
+                    active += 1
+                    max_active = max(max_active, active)
+                    order.append(pid)
+                time.sleep(0.08)
+                with guard:
+                    active -= 1
+                    if len(order) == 3 and active == 0:
+                        done_event.set()
+
+            runner._run_profile = fake_run  # type: ignore[method-assign]
+            self.assertTrue(runner.trigger_sync("q-1", manual=True))
+            self.assertTrue(runner.trigger_sync("q-2", manual=True))
+            self.assertTrue(runner.trigger_sync("q-3", manual=True))
+            self.assertTrue(done_event.wait(timeout=5.0))
+            self.assertEqual(order, ["q-1", "q-2", "q-3"])
+            self.assertEqual(max_active, 1)
+
+    def test_stop_drive_sync_clears_queue_and_holds_drive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfile = Path(tmp) / "profiles.json"
+            sfile = Path(tmp) / "settings.json"
+            runner = ce.CloudSyncRunner(profiles_file=pfile, settings_file=sfile, volume_resolver=lambda _lbl: tmp)
+            runner.upsert_profile(
+                ce.CloudProfile(id="e-1", name="Ext 1", mode="one_way", volume_label="HardDisk Ali", relative_path="a", remote_path="gdrive:a")
+            )
+            runner.upsert_profile(
+                ce.CloudProfile(id="e-2", name="Ext 2", mode="one_way", volume_label="HardDisk Ali", relative_path="b", remote_path="gdrive:b")
+            )
+            with runner._lock:
+                runner._drive_queues["harddisk ali"] = ce.deque(["e-2"])
+                runner.get_profile("e-1").last_status = "syncing"
+                runner.get_profile("e-2").last_status = "queued"
+            res = runner.stop_drive_sync("HardDisk Ali")
+            self.assertEqual(res["cleared_queue"], 1)
+            self.assertTrue(runner.has_ejected_drives())
+            self.assertEqual(runner.get_profile("e-1").last_status, "paused")
+            self.assertEqual(runner.get_profile("e-2").last_status, "paused")
+            self.assertEqual(runner.get_profile("e-1").current_action, "Stopped for safe eject")
+            runner.resume_drive_sync("HardDisk Ali")
+            self.assertFalse(runner.has_ejected_drives())
 
 
 if __name__ == "__main__":
