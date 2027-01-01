@@ -1,10 +1,11 @@
-"""Cloud Sync engine for Sahl Sync for PC (v2.0.3).
+"""Cloud Sync engine for Sahl Sync for PC (v2.1.0).
 
 Wraps rclone with:
 - Native Win32 OneDrive Files On-Demand metadata scanning & dehydration (ctypes, no content reads)
+- Native Win32 volume-label detection & sequential per-drive queues for external USB drives
 - Profile storage in %LOCALAPPDATA%\\SahlSync\\cloud_profiles.json
-- Multi-stage state machine: SEEDING -> INIT_BISYNC -> BISYNC_ACTIVE (and ONE_WAY)
-- Live stats parsing, log ring buffer, cancel/pause support
+- Multi-stage state machine: SEEDING -> INIT_BISYNC -> BISYNC_ACTIVE, ONE_WAY, and PULL
+- Live stats parsing, log ring buffer, cancel/pause/safe-eject support
 - Cloud Heartbeat (_sahl_pc_status.json) & Remote Commands (_sahl_pc_command.json)
 - Background scheduler thread
 """
@@ -27,7 +28,7 @@ import time
 from typing import Callable, Optional
 import uuid
 
-APP_VERSION = "2.0.3"
+APP_VERSION = "2.1.0"
 SENTINEL_NAME = "RCLONE_TEST"
 STATUS_FILE_NAME = "_sahl_pc_status.json"
 COMMAND_FILE_NAME = "_sahl_pc_command.json"
@@ -84,9 +85,14 @@ OBSIDIAN_EXTRA_FILTERS = [
     "- .trash/**",
 ]
 
-VALID_MODES = ("two_way", "one_way")
-VALID_STAGES = ("SEEDING", "INIT_BISYNC", "BISYNC_ACTIVE", "ONE_WAY")
+VALID_MODES = ("two_way", "one_way", "pull")
+VALID_STAGES = ("SEEDING", "INIT_BISYNC", "BISYNC_ACTIVE", "ONE_WAY", "PULL")
 VALID_FILTER_PRESETS = ("standard", "obsidian", "custom")
+
+_QUOTA_RE = re.compile(
+    r"userRateLimitExceeded|dailyLimitExceeded|quotaExceeded|upload limit|750\s*GB",
+    re.IGNORECASE,
+)
 
 
 def utc_now_iso() -> str:
@@ -137,6 +143,71 @@ if os.name == "nt":
     _kernel32.SetFileAttributesW.restype = wintypes.BOOL
     _kernel32.GetFileAttributesW.argtypes = [wintypes.LPCWSTR]
     _kernel32.GetFileAttributesW.restype = wintypes.DWORD
+    _kernel32.GetLogicalDrives.argtypes = []
+    _kernel32.GetLogicalDrives.restype = wintypes.DWORD
+    _kernel32.GetVolumeInformationW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+    ]
+    _kernel32.GetVolumeInformationW.restype = wintypes.BOOL
+
+
+def list_mounted_volumes() -> dict[str, str]:
+    """Return {drive_root: volume_label} for all mounted Windows drives (zero subprocesses)."""
+    if os.name != "nt":
+        return {}
+    volumes: dict[str, str] = {}
+    bitmask = int(_kernel32.GetLogicalDrives())
+    for i in range(26):
+        if not (bitmask & (1 << i)):
+            continue
+        root = f"{chr(ord('A') + i)}:\\"
+        name_buf = ctypes.create_unicode_buffer(261)
+        fs_buf = ctypes.create_unicode_buffer(261)
+        serial = wintypes.DWORD(0)
+        max_comp = wintypes.DWORD(0)
+        flags = wintypes.DWORD(0)
+        ok = _kernel32.GetVolumeInformationW(
+            root,
+            name_buf,
+            len(name_buf),
+            ctypes.byref(serial),
+            ctypes.byref(max_comp),
+            ctypes.byref(flags),
+            fs_buf,
+            len(fs_buf),
+        )
+        if ok:
+            volumes[root] = name_buf.value.strip()
+    return volumes
+
+
+def find_drive_by_volume_label(label: str) -> Optional[str]:
+    """Find a mounted drive root matching volume label case-insensitively (e.g. 'F:\\')."""
+    target = (label or "").strip().lower()
+    if not target:
+        return None
+    for root, vol_label in list_mounted_volumes().items():
+        if vol_label.strip().lower() == target:
+            return root
+    return None
+
+
+def extract_relative_path(local_path: str) -> str:
+    """Strip drive root from a local path ('F:\\foo\\bar' -> 'foo\\bar')."""
+    raw = (local_path or "").strip()
+    if not raw:
+        return ""
+    # Strip Windows drive prefix like F:\ or F:/
+    if len(raw) >= 2 and raw[1] == ":":
+        return raw[2:].lstrip("\\/")
+    return raw.lstrip("\\/")
 
 
 def _iter_win32_entries(root_path: str | Path, sentinel_name: str = SENTINEL_NAME):
@@ -284,19 +355,21 @@ class CloudProfile:
     local_path: str = ""
     remote_path: str = ""
     archive_remote_path: str = ""
-    mode: str = "two_way"  # "two_way" | "one_way"
+    mode: str = "two_way"  # "two_way" | "one_way" | "pull"
     online_only_dehydrate: bool = False
+    volume_label: str = ""
+    relative_path: str = ""
     batch_size_gb: int = 10
     min_free_gb: int = 25
     interval_minutes: int = 30
     max_delete_percent: int = 10
     filter_preset: str = "standard"  # "standard" | "obsidian" | "custom"
     custom_filters: list[str] = field(default_factory=list)
-    stage: str = "SEEDING"  # "SEEDING" | "INIT_BISYNC" | "BISYNC_ACTIVE" | "ONE_WAY"
+    stage: str = "SEEDING"  # "SEEDING" | "INIT_BISYNC" | "BISYNC_ACTIVE" | "ONE_WAY" | "PULL"
 
     # Runtime tracking fields
     last_run_at: str = ""
-    last_status: str = "idle"  # "idle" | "syncing" | "ok" | "paused" | "error"
+    last_status: str = "idle"  # "idle" | "syncing" | "ok" | "paused" | "error" | "unplugged" | "queued"
     last_error: str = ""
     percent: float = 0.0
     uploaded_gb: float = 0.0
@@ -313,8 +386,12 @@ class CloudProfile:
             self.mode = "two_way"
         if self.filter_preset not in VALID_FILTER_PRESETS:
             self.filter_preset = "standard"
+        self.volume_label = str(self.volume_label or "").strip()
+        self.relative_path = str(self.relative_path or "").strip().strip("\\/")
         if self.mode == "one_way":
             self.stage = "ONE_WAY"
+        elif self.mode == "pull":
+            self.stage = "PULL"
         elif self.stage not in ("SEEDING", "INIT_BISYNC", "BISYNC_ACTIVE"):
             self.stage = "SEEDING"
         self.batch_size_gb = max(1, int(self.batch_size_gb or 10))
@@ -533,6 +610,22 @@ def parse_rclone_stats_line(line: str) -> Optional[dict]:
     }
 
 
+def resolve_profile_local_path(
+    profile: CloudProfile,
+    volume_resolver: Optional[Callable[[str], Optional[str]]] = None,
+) -> tuple[Optional[Path], Optional[str]]:
+    """Resolve effective local path and drive root for a profile."""
+    if not profile.volume_label:
+        return (Path(profile.local_path) if profile.local_path else None, None)
+    resolver = volume_resolver or find_drive_by_volume_label
+    drive_root = resolver(profile.volume_label)
+    if not drive_root:
+        return (None, None)
+    rel = profile.relative_path.strip("\\/") or extract_relative_path(profile.local_path)
+    root_path = Path(drive_root)
+    return ((root_path / rel) if rel else root_path, drive_root)
+
+
 def compute_overall_progress(
     stage: str,
     batch_percent: float = 0.0,
@@ -548,7 +641,7 @@ def compute_overall_progress(
         return round(max(0.0, min(99.0, bp)), 1)
     if stage == "INIT_BISYNC":
         return round(max(0.0, min(99.0, 50.0 + bp * 0.49)), 1)
-    if stage in ("BISYNC_ACTIVE", "ONE_WAY"):
+    if stage in ("BISYNC_ACTIVE", "ONE_WAY", "PULL"):
         return round(bp, 1)
     return round(bp, 1)
 
@@ -571,11 +664,13 @@ def build_seeding_command(
     rclone_exe: str,
     profile: CloudProfile,
     filter_file: Path,
+    local_path: Optional[str] = None,
 ) -> list[str]:
+    effective_local = local_path if local_path is not None else profile.local_path
     return [
         rclone_exe,
         "copy",
-        profile.local_path,
+        effective_local,
         profile.remote_path,
         "--update",
         f"--max-transfer={profile.batch_size_gb}G",
@@ -607,10 +702,11 @@ def _same_remote(remote_a: str, remote_b: str) -> bool:
     return bool(prefix_a) and prefix_a == prefix_b
 
 
-def _resolve_local_backup_dir(profile: CloudProfile, stamp: str) -> str:
+def _resolve_local_backup_dir(profile: CloudProfile, stamp: str, local_path: Optional[str] = None) -> str:
     """Return a local backup directory on the same drive/volume as profile.local_path."""
     safe_id = _safe_profile_id(profile.id)
-    local_anchor = Path(profile.local_path).anchor if profile.local_path else ""
+    effective_local = local_path if local_path is not None else profile.local_path
+    local_anchor = Path(effective_local).anchor if effective_local else ""
     state_anchor = STATE_DIR.anchor
     if os.name != "nt" or not local_anchor or local_anchor.lower() == state_anchor.lower():
         return str(STATE_DIR / "local_archive" / safe_id / stamp)
@@ -623,13 +719,15 @@ def build_bisync_command(
     filter_file: Path,
     resync: bool = False,
     stamp: Optional[str] = None,
+    local_path: Optional[str] = None,
 ) -> list[str]:
     run_stamp = stamp or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    local_backup_dir = _resolve_local_backup_dir(profile, run_stamp)
+    effective_local = local_path if local_path is not None else profile.local_path
+    local_backup_dir = _resolve_local_backup_dir(profile, run_stamp, local_path=effective_local)
     cmd = [
         rclone_exe,
         "bisync",
-        profile.local_path,
+        effective_local,
         profile.remote_path,
     ]
     if resync:
@@ -662,13 +760,16 @@ def build_one_way_command(
     rclone_exe: str,
     profile: CloudProfile,
     filter_file: Path,
+    local_path: Optional[str] = None,
 ) -> list[str]:
+    effective_local = local_path if local_path is not None else profile.local_path
     cmd = [
         rclone_exe,
         "copy",
-        profile.local_path,
+        effective_local,
         profile.remote_path,
         "--update",
+        "--fast-list",
         "--transfers", "4",
         "--checkers", "8",
         "--no-update-dir-modtime",
@@ -683,6 +784,34 @@ def build_one_way_command(
     if profile.online_only_dehydrate:
         cmd.extend([f"--max-transfer={profile.batch_size_gb}G", "--cutoff-mode=soft"])
     return cmd
+
+
+def build_pull_command(
+    rclone_exe: str,
+    profile: CloudProfile,
+    filter_file: Path,
+    local_path: Optional[str] = None,
+) -> list[str]:
+    effective_local = local_path if local_path is not None else profile.local_path
+    return [
+        rclone_exe,
+        "copy",
+        profile.remote_path,
+        effective_local,
+        "--update",
+        "--fast-list",
+        "--transfers", "8",
+        "--checkers", "16",
+        "--buffer-size", "64M",
+        "--multi-thread-streams", "4",
+        "--order-by", "size,mixed,50",
+        "--drive-skip-gdocs",
+        "--filter-from", str(filter_file),
+        "--exclude", SENTINEL_NAME,
+        "--stats", "15s",
+        "--stats-one-line",
+        "--stats-log-level", "NOTICE",
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -717,6 +846,7 @@ def build_heartbeat_payload(
             "enabled": p.enabled,
             "mode": p.mode,
             "stage": p.stage,
+            "volume_label": p.volume_label,
             "online_only_dehydrate": p.online_only_dehydrate,
             "status": p.last_status,
             "percent": round(p.percent, 1),
@@ -775,16 +905,23 @@ class CloudSyncRunner:
         on_update: Optional[Callable[[], None]] = None,
         profiles_file: Path = PROFILES_FILE,
         settings_file: Path = CLOUD_SETTINGS_FILE,
+        volume_resolver: Optional[Callable[[str], Optional[str]]] = None,
     ):
         self.on_update = on_update
         self.profiles_file = profiles_file
         self.settings_file = settings_file
+        self._volume_resolver = volume_resolver
         self._lock = threading.RLock()
         self._profile_locks: dict[str, threading.Lock] = {}
         self._active_procs: dict[str, subprocess.Popen] = {}
         self._logs: dict[str, deque[str]] = {}
         self._last_started: dict[str, float] = {}
         self._cancel_events: dict[str, threading.Event] = {}
+        self._drive_queues: dict[str, deque[str]] = {}
+        self._drive_workers: dict[str, threading.Thread] = {}
+        self._drive_active_pid: dict[str, str] = {}
+        self._ejected_drives: set[str] = set()
+        self._quota_hit_drives: set[str] = set()
         self._paused = False
         self._stop_event = threading.Event()
         self._scheduler_thread: Optional[threading.Thread] = None
@@ -896,12 +1033,28 @@ class CloudSyncRunner:
             save_cloud_settings(settings, self.settings_file)
         self._notify()
 
+    def external_drive_labels(self) -> list[str]:
+        seen: dict[str, str] = {}
+        with self._lock:
+            for p in self.profiles:
+                if p.volume_label:
+                    key = p.volume_label.lower()
+                    if key not in seen:
+                        seen[key] = p.volume_label
+        return list(seen.values())
+
+    def has_ejected_drives(self) -> bool:
+        with self._lock:
+            return bool(self._ejected_drives)
+
     def overall_summary(self) -> dict:
         with self._lock:
             enabled = [p for p in self.profiles if p.enabled]
             active_syncing = sum(1 for p in enabled if p.last_status == "syncing")
             errors = sum(1 for p in enabled if p.last_status == "error")
-            avg_pct = (sum(p.percent for p in enabled) / len(enabled)) if enabled else 0.0
+            mounted_enabled = [p for p in enabled if p.last_status != "unplugged"]
+            pct_pool = mounted_enabled if mounted_enabled else enabled
+            avg_pct = (sum(p.percent for p in pct_pool) / len(pct_pool)) if pct_pool else 0.0
             speed = next((p.speed_text for p in enabled if p.last_status == "syncing" and p.speed_text), "")
             if self._paused:
                 state = "paused"
@@ -951,18 +1104,163 @@ class CloudSyncRunner:
                 except OSError:
                     pass
 
-    def trigger_sync(self, profile_id: str) -> bool:
+    def stop_drive_sync(self, volume_label: Optional[str] = None) -> dict:
+        """Stop all active/queued external drive sync jobs so the drive can be safely ejected."""
+        target_key = volume_label.strip().lower() if volume_label else None
+        stopped_count = 0
+        cleared_queue = 0
+        labels: list[str] = []
+        procs_to_stop: list[subprocess.Popen] = []
+
+        with self._lock:
+            target_profiles = [
+                p
+                for p in self.profiles
+                if p.volume_label and (target_key is None or p.volume_label.lower() == target_key)
+            ]
+            target_vol_keys = set()
+            seen_labels: set[str] = set()
+            for p in target_profiles:
+                vk = p.volume_label.lower()
+                target_vol_keys.add(vk)
+                self._ejected_drives.add(vk)
+                if vk not in seen_labels:
+                    seen_labels.add(vk)
+                    labels.append(p.volume_label)
+
+            # Clear pending queues for targeted drives
+            for vk in target_vol_keys:
+                q = self._drive_queues.get(vk)
+                if q:
+                    cleared_queue += len(q)
+                    q.clear()
+
+            # Cancel active processes for targeted profiles
+            for p in target_profiles:
+                ev = self._cancel_events.get(p.id)
+                if ev:
+                    ev.set()
+                proc = self._active_procs.get(p.id)
+                if proc is not None:
+                    procs_to_stop.append(proc)
+                    stopped_count += 1
+                if p.last_status in ("syncing", "queued"):
+                    p.last_status = "paused"
+                    p.speed_text = ""
+                    p.eta_text = ""
+                    p.current_action = "Stopped for safe eject"
+            save_profiles(self.profiles, self.profiles_file)
+
+        # Terminate & wait outside lock so file handles are released
+        for proc in procs_to_stop:
+            try:
+                proc.terminate()
+            except OSError:
+                continue
+        for proc in procs_to_stop:
+            try:
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+            except OSError:
+                pass
+
+        self._notify()
+        return {"stopped_count": stopped_count, "cleared_queue": cleared_queue, "labels": labels}
+
+    def resume_drive_sync(self, volume_label: Optional[str] = None) -> None:
+        target_key = volume_label.strip().lower() if volume_label else None
+        to_trigger: list[str] = []
+        with self._lock:
+            if target_key is None:
+                resumed_keys = set(self._ejected_drives)
+                self._ejected_drives.clear()
+            else:
+                resumed_keys = {target_key} if target_key in self._ejected_drives else set()
+                self._ejected_drives.discard(target_key)
+            for p in self.profiles:
+                if p.enabled and p.volume_label and p.volume_label.lower() in resumed_keys:
+                    if p.last_status == "paused":
+                        p.last_status = "idle"
+                        p.current_action = ""
+                    to_trigger.append(p.id)
+            save_profiles(self.profiles, self.profiles_file)
+        self._notify()
+        for pid in to_trigger:
+            self.trigger_sync(pid, manual=False)
+
+    def _drive_worker_loop(self, vol_key: str) -> None:
+        while not self._stop_event.is_set():
+            with self._lock:
+                q = self._drive_queues.get(vol_key)
+                if not q:
+                    self._drive_workers.pop(vol_key, None)
+                    self._drive_active_pid.pop(vol_key, None)
+                    self._quota_hit_drives.discard(vol_key)
+                    return
+                pid = q.popleft()
+                self._drive_active_pid[vol_key] = pid
+            try:
+                self._run_profile(pid)
+            finally:
+                with self._lock:
+                    if self._drive_active_pid.get(vol_key) == pid:
+                        self._drive_active_pid.pop(vol_key, None)
+
+    def trigger_sync(self, profile_id: str, manual: bool = True) -> bool:
         profile = self.get_profile(profile_id)
         if not profile:
             return False
-        t = threading.Thread(target=self._run_profile, args=(profile_id,), daemon=True)
-        t.start()
+        if not profile.volume_label:
+            t = threading.Thread(target=self._run_profile, args=(profile_id,), daemon=True)
+            t.start()
+            return True
+
+        vol_key = profile.volume_label.lower()
+        if manual:
+            with self._lock:
+                self._ejected_drives.discard(vol_key)
+                self._quota_hit_drives.discard(vol_key)
+
+        effective_local, _drive_root = resolve_profile_local_path(profile, self._volume_resolver)
+        if effective_local is None:
+            with self._lock:
+                profile.last_status = "unplugged"
+                profile.last_error = ""
+                profile.speed_text = ""
+                profile.eta_text = ""
+                profile.current_action = f"Waiting for drive '{profile.volume_label}'"
+                save_profiles(self.profiles, self.profiles_file)
+            self._notify()
+            return False
+
+        with self._lock:
+            q = self._drive_queues.setdefault(vol_key, deque())
+            active_pid = self._drive_active_pid.get(vol_key)
+            if pid_already := (profile_id == active_pid or profile_id in q):
+                return True
+            worker = self._drive_workers.get(vol_key)
+            worker_alive = bool(worker and worker.is_alive())
+            q.append(profile_id)
+            if worker_alive:
+                profile.last_status = "queued"
+                profile.last_error = ""
+                profile.current_action = f"Queued for {profile.volume_label}…"
+                save_profiles(self.profiles, self.profiles_file)
+            else:
+                new_worker = threading.Thread(target=self._drive_worker_loop, args=(vol_key,), daemon=True)
+                self._drive_workers[vol_key] = new_worker
+                new_worker.start()
+        self._notify()
         return True
 
     def trigger_sync_all(self) -> None:
         for p in self.list_profiles():
             if p.enabled:
-                self.trigger_sync(p.id)
+                self.trigger_sync(p.id, manual=True)
 
     def _scheduler_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -978,22 +1276,53 @@ class CloudSyncRunner:
                     except Exception:
                         pass
 
-            # Schedule due profiles
+            # Check external drive mount/unmount transitions & schedule due profiles
             if not self.paused:
-                for p in self.list_profiles():
+                profiles_snapshot = self.list_profiles()
+                for p in profiles_snapshot:
                     if not p.enabled:
                         continue
+                    if p.volume_label:
+                        vol_key = p.volume_label.lower()
+                        effective_local, _root = resolve_profile_local_path(p, self._volume_resolver)
+                        if effective_local is None:
+                            changed = False
+                            with self._lock:
+                                target = self.get_profile(p.id)
+                                self._ejected_drives.discard(vol_key)
+                                if target and target.last_status != "unplugged":
+                                    target.last_status = "unplugged"
+                                    target.last_error = ""
+                                    target.speed_text = ""
+                                    target.eta_text = ""
+                                    target.current_action = f"Waiting for drive '{target.volume_label}'"
+                                    save_profiles(self.profiles, self.profiles_file)
+                                    changed = True
+                            if changed:
+                                self._notify()
+                            continue
+
+                        with self._lock:
+                            is_ejected = vol_key in self._ejected_drives
+                        if is_ejected:
+                            continue
+
+                        if p.last_status == "unplugged":
+                            self.trigger_sync(p.id, manual=False)
+                            continue
+
                     last = self._last_started.get(p.id, 0.0)
                     due_s = max(60, p.interval_minutes * 60)
                     if last == 0.0 or (now - last) >= due_s:
                         lock = self._get_lock(p.id)
                         if not lock.locked():
-                            self.trigger_sync(p.id)
+                            self.trigger_sync(p.id, manual=False)
 
             self._stop_event.wait(10.0)
 
-    def _ensure_sentinel(self, rclone_exe: str, profile: CloudProfile) -> None:
-        local_sentinel = Path(profile.local_path) / SENTINEL_NAME
+    def _ensure_sentinel(self, rclone_exe: str, profile: CloudProfile, local_path: Optional[str] = None) -> None:
+        effective_local = local_path if local_path is not None else profile.local_path
+        local_sentinel = Path(effective_local) / SENTINEL_NAME
         if not local_sentinel.exists():
             local_sentinel.write_text("Sahl Sync access check sentinel.\n", encoding="utf-8")
         remote_target = profile.remote_path.rstrip("/") + "/" + SENTINEL_NAME
@@ -1005,9 +1334,12 @@ class CloudSyncRunner:
             creationflags=_no_window_flags(),
         )
 
-    def _run_rclone_stream(self, profile: CloudProfile, cmd: list[str], cancel_ev: threading.Event) -> tuple[int, bool]:
+    def _run_rclone_stream(
+        self, profile: CloudProfile, cmd: list[str], cancel_ev: threading.Event
+    ) -> tuple[int, bool, bool]:
         """Run rclone subprocess, streaming output lines to trace log & updating stats."""
         hit_max_transfer = False
+        hit_quota_limit = False
         self.append_log(profile.id, "Running: " + " ".join(cmd[:6]) + " ...")
         proc = subprocess.Popen(
             cmd,
@@ -1032,6 +1364,8 @@ class CloudSyncRunner:
                 low = line.lower()
                 if "max transfer limit reached" in low:
                     hit_max_transfer = True
+                if _QUOTA_RE.search(line):
+                    hit_quota_limit = True
                 stats = parse_rclone_stats_line(line)
                 if stats:
                     with self._lock:
@@ -1051,10 +1385,30 @@ class CloudSyncRunner:
                     self._notify()
                 self.append_log(profile.id, line)
             code = proc.wait()
-            return code, hit_max_transfer
+            if code == 7:
+                hit_quota_limit = True
+            return code, hit_max_transfer, hit_quota_limit
         finally:
             with self._lock:
                 self._active_procs.pop(profile.id, None)
+
+    def _clear_queued_push_jobs(self, vol_key: str) -> None:
+        with self._lock:
+            q = self._drive_queues.get(vol_key)
+            if not q:
+                return
+            keep = deque()
+            for pid in q:
+                p = self.get_profile(pid)
+                if p and p.mode == "one_way":
+                    p.last_status = "paused"
+                    p.speed_text = ""
+                    p.eta_text = ""
+                    p.current_action = "Google Drive daily upload limit reached — will resume next cycle"
+                else:
+                    keep.append(pid)
+            self._drive_queues[vol_key] = keep
+            save_profiles(self.profiles, self.profiles_file)
 
     def _run_profile(self, profile_id: str) -> None:
         lock = self._get_lock(profile_id)
@@ -1070,16 +1424,46 @@ class CloudSyncRunner:
             lock.release()
             return
 
+        effective_local: Optional[Path] = None
         try:
             if self.paused:
                 return
+            if profile.volume_label:
+                with self._lock:
+                    if profile.volume_label.lower() in self._ejected_drives:
+                        return
+
+            effective_local, drive_root = resolve_profile_local_path(profile, self._volume_resolver)
+            if profile.volume_label and effective_local is None:
+                with self._lock:
+                    profile.last_status = "unplugged"
+                    profile.last_error = ""
+                    profile.speed_text = ""
+                    profile.eta_text = ""
+                    profile.current_action = f"Waiting for drive '{profile.volume_label}'"
+                    save_profiles(self.profiles, self.profiles_file)
+                self._notify()
+                return
+
             rclone_exe = find_rclone(self.settings.rclone_path)
             if not rclone_exe:
                 raise RuntimeError("rclone not found. Install rclone or set its path in Settings.")
-            if not profile.local_path or not Path(profile.local_path).is_dir():
-                raise RuntimeError(f"Local folder missing: {profile.local_path or '(not set)'}")
             if not profile.remote_path:
                 raise RuntimeError("Remote path is not configured.")
+
+            if profile.mode == "pull":
+                if effective_local is None:
+                    raise RuntimeError(f"Local folder missing: {profile.local_path or '(not set)'}")
+                if not drive_root or Path(drive_root).exists():
+                    effective_local.mkdir(parents=True, exist_ok=True)
+            elif profile.mode == "one_way" and profile.volume_label and (not effective_local or not effective_local.is_dir()):
+                self.append_log(profile.id, f"Source folder not found on {profile.volume_label}, skipping.")
+                self._finish_ok(profile, "Source folder not on drive (skipped)")
+                return
+            elif not effective_local or not effective_local.is_dir():
+                raise RuntimeError(f"Local folder missing: {effective_local or profile.local_path or '(not set)'}")
+
+            effective_local_str = str(effective_local)
 
             with self._lock:
                 profile.last_status = "syncing"
@@ -1090,13 +1474,42 @@ class CloudSyncRunner:
 
             filter_file = write_filter_file(profile)
 
-            if profile.mode == "one_way":
-                self._update_action(profile, "One-way cloud copy…")
-                code, _hit = self._run_rclone_stream(
-                    profile, build_one_way_command(rclone_exe, profile, filter_file), cancel_ev
+            if profile.mode == "pull":
+                self._update_action(profile, "Cloud -> Local pull…")
+                code, _hit, _quota = self._run_rclone_stream(
+                    profile, build_pull_command(rclone_exe, profile, filter_file, local_path=effective_local_str), cancel_ev
                 )
                 if cancel_ev.is_set():
                     self._finish_cancelled(profile)
+                    return
+                if code != 0:
+                    raise RuntimeError(f"rclone pull exited with code {code}")
+                self._finish_ok(profile, "Cloud -> Local pull complete")
+                return
+
+            if profile.mode == "one_way":
+                self._update_action(profile, "One-way cloud copy…")
+                code, _hit, hit_quota = self._run_rclone_stream(
+                    profile, build_one_way_command(rclone_exe, profile, filter_file, local_path=effective_local_str), cancel_ev
+                )
+                if cancel_ev.is_set():
+                    self._finish_cancelled(profile)
+                    return
+                if hit_quota:
+                    msg = "Google Drive daily upload limit reached — will resume next cycle"
+                    with self._lock:
+                        profile.last_status = "paused"
+                        profile.last_error = ""
+                        profile.speed_text = ""
+                        profile.eta_text = ""
+                        profile.current_action = msg
+                        save_profiles(self.profiles, self.profiles_file)
+                        if profile.volume_label:
+                            self._quota_hit_drives.add(profile.volume_label.lower())
+                    self.append_log(profile.id, msg)
+                    if profile.volume_label:
+                        self._clear_queued_push_jobs(profile.volume_label.lower())
+                    self._notify()
                     return
                 if code != 0 and code != 10:
                     raise RuntimeError(f"rclone copy exited with code {code}")
@@ -1107,18 +1520,18 @@ class CloudSyncRunner:
             if profile.stage == "SEEDING":
                 batch = max(1, profile.batch_num)
                 while not cancel_ev.is_set():
-                    free_gb = get_free_disk_gb(profile.local_path)
+                    free_gb = get_free_disk_gb(effective_local_str)
                     if free_gb < profile.min_free_gb:
                         raise RuntimeError(
                             f"Free disk space ({free_gb:.1f} GB) is below safety floor ({profile.min_free_gb} GB)"
                         )
                     profile.batch_num = batch
                     self._update_action(profile, f"Seeding batch #{batch}…")
-                    cmd = build_seeding_command(rclone_exe, profile, filter_file)
-                    code, hit_limit = self._run_rclone_stream(profile, cmd, cancel_ev)
+                    cmd = build_seeding_command(rclone_exe, profile, filter_file, local_path=effective_local_str)
+                    code, hit_limit, _quota = self._run_rclone_stream(profile, cmd, cancel_ev)
                     if profile.online_only_dehydrate:
                         self._update_action(profile, f"Dehydrating local files after batch #{batch}…")
-                        res = dehydrate_unpinned_files(profile.local_path)
+                        res = dehydrate_unpinned_files(effective_local_str)
                         self.append_log(
                             profile.id,
                             f"Dehydrate: {res['dehydrated']} freed, {res['skipped_pinned']} pinned, {res['skipped_online']} online-only",
@@ -1137,10 +1550,12 @@ class CloudSyncRunner:
 
             if profile.stage == "INIT_BISYNC" and not cancel_ev.is_set():
                 self._update_action(profile, "Preparing two-way baseline sentinel…")
-                self._ensure_sentinel(rclone_exe, profile)
+                self._ensure_sentinel(rclone_exe, profile, local_path=effective_local_str)
                 self._update_action(profile, "Initializing two-way bisync (--resync)…")
-                cmd = build_bisync_command(rclone_exe, profile, filter_file, resync=True)
-                code, _hit = self._run_rclone_stream(profile, cmd, cancel_ev)
+                cmd = build_bisync_command(
+                    rclone_exe, profile, filter_file, resync=True, local_path=effective_local_str
+                )
+                code, _hit, _quota = self._run_rclone_stream(profile, cmd, cancel_ev)
                 if cancel_ev.is_set():
                     self._finish_cancelled(profile)
                     return
@@ -1162,8 +1577,10 @@ class CloudSyncRunner:
 
             if profile.stage == "BISYNC_ACTIVE" and not cancel_ev.is_set():
                 self._update_action(profile, "Running two-way bisync…")
-                cmd = build_bisync_command(rclone_exe, profile, filter_file, resync=False)
-                code, _hit = self._run_rclone_stream(profile, cmd, cancel_ev)
+                cmd = build_bisync_command(
+                    rclone_exe, profile, filter_file, resync=False, local_path=effective_local_str
+                )
+                code, _hit, _quota = self._run_rclone_stream(profile, cmd, cancel_ev)
                 if cancel_ev.is_set():
                     self._finish_cancelled(profile)
                     return
@@ -1181,9 +1598,9 @@ class CloudSyncRunner:
             self.append_log(profile.id, f"ERROR: {exc}")
             self._notify()
         finally:
-            if profile.online_only_dehydrate and profile.local_path and Path(profile.local_path).is_dir():
+            if profile.online_only_dehydrate and effective_local and effective_local.is_dir():
                 try:
-                    dehydrate_unpinned_files(profile.local_path)
+                    dehydrate_unpinned_files(effective_local)
                 except Exception:
                     pass
             with self._lock:

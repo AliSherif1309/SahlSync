@@ -1,11 +1,12 @@
-"""Sahl Sync for PC (v2.0.3) — Premium Emerald & Gold Cloud + Wi-Fi Sync Suite.
+"""Sahl Sync for PC (v2.1.0) — Premium Emerald & Gold Sync & Automation Hub.
 
 Features:
-- Cloud Sync Engine (rclone + OneDrive Files On-Demand auto-dehydration)
+- Cloud Sync Engine (rclone + OneDrive Files On-Demand auto-dehydration + External Drive Support)
+- Generic Automations Hub (.ps1, .bat, .cmd, .vbs, .py, .exe scripts with live logs & scheduler)
 - Live Trace Terminal & per-profile progress cards
 - Phone Wi-Fi LAN Sync (100% compatible with Sahl Sync Android & sahl_sync_lan.py)
 - Optional Google Drive Cloud Heartbeat & Remote Commands for Sahl Sync Android
-- Dynamic system tray icon
+- Dynamic system tray icon with 1-click Safe Eject stop
 """
 from __future__ import annotations
 
@@ -23,10 +24,11 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
+import automation_engine as ae
 import cloud_engine as ce
 
 APP = "Sahl Sync"
-VERSION = "2.0.3"
+VERSION = "2.1.0"
 STATE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SahlSync"
 SETTINGS = STATE / "pc.json"
 PAIRING = STATE / "pairing.json"
@@ -65,6 +67,16 @@ STATE_COLORS = {
     "ok": (EMERALD_BRIGHT, "#0F2E22", "OK"),
     "idle": (EMERALD_BRIGHT, "#0F2E22", "IDLE"),
     "paused": (AMBER, "#33250B", "PAUSED"),
+    "error": (CORAL, "#3B1518", "ERROR"),
+    "unplugged": ("#94A3B8", "#1E293B", "UNPLUGGED"),
+    "queued": (AMBER, "#2A2411", "QUEUED"),
+}
+
+AUTO_STATE_COLORS = {
+    "idle": (MUTED, CARD_ALT, "IDLE"),
+    "running": (BLUE, "#102845", "RUNNING"),
+    "ok": (EMERALD_BRIGHT, "#0F2E22", "OK"),
+    "stopped": (AMBER, "#33250B", "STOPPED"),
     "error": (CORAL, "#3B1518", "ERROR"),
 }
 
@@ -168,9 +180,12 @@ class ProfileDialog(ctk.CTkToplevel):
 
         self.name_var = tk.StringVar(value=p.name)
         self.local_var = tk.StringVar(value=p.local_path)
+        self.volume_var = tk.StringVar(value=p.volume_label)
+        self.rel_var = tk.StringVar(value=p.relative_path)
         self.remote_var = tk.StringVar(value=p.remote_path)
         self.archive_var = tk.StringVar(value=p.archive_remote_path)
-        self.mode_var = tk.StringVar(value="Two-Way" if p.mode == "two_way" else "One-Way")
+        mode_map = {"two_way": "Two-Way", "one_way": "One-Way", "pull": "Pull"}
+        self.mode_var = tk.StringVar(value=mode_map.get(p.mode, "Two-Way"))
         self.dehydrate_var = tk.BooleanVar(value=p.online_only_dehydrate)
         self.enabled_var = tk.BooleanVar(value=p.enabled)
         self.batch_var = tk.StringVar(value=str(p.batch_size_gb))
@@ -195,6 +210,25 @@ class ProfileDialog(ctk.CTkToplevel):
             text_color=TEXT, command=self._browse_local
         ).pack(side="right")
 
+        vol_row = ctk.CTkFrame(scroll, fg_color="transparent")
+        vol_row.pack(fill="x", pady=(6, 2))
+        ctk.CTkLabel(
+            vol_row, text="External Drive Volume Label (optional)",
+            text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12, "bold")
+        ).pack(anchor="w")
+        vol_entry_row = ctk.CTkFrame(vol_row, fg_color="transparent")
+        vol_entry_row.pack(fill="x", pady=(2, 4))
+        ctk.CTkEntry(
+            vol_entry_row, textvariable=self.volume_var, placeholder_text="e.g. HardDisk Ali",
+            fg_color=CARD, border_color=BORDER, text_color=TEXT, height=34
+        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkButton(
+            vol_entry_row, text="Detect", width=84, height=34, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=GOLD, command=self._detect_volume
+        ).pack(side="right")
+
+        self._field(scroll, "Relative Path on Drive (optional)", self.rel_var, r"e.g. 01_Work_Live_Mirror\Obsidian_Work")
+
         self._field(scroll, "Remote Path (rclone)", self.remote_var, "e.g. gdrive:Work_Hub/Documents")
         self._field(scroll, "Archive Remote Path (optional)", self.archive_var, "e.g. gdrive:Work_Hub/_Archive/Documents")
 
@@ -216,7 +250,7 @@ class ProfileDialog(ctk.CTkToplevel):
         left.pack(side="left", fill="x", expand=True, padx=(0, 8))
         ctk.CTkLabel(left, text="Sync Mode", text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12, "bold")).pack(anchor="w")
         ctk.CTkSegmentedButton(
-            left, values=["Two-Way", "One-Way"], variable=self.mode_var,
+            left, values=["Two-Way", "One-Way", "Pull"], variable=self.mode_var,
             selected_color=GOLD, selected_hover_color=GOLD_HOVER, unselected_color=CARD, text_color=DARK
         ).pack(fill="x", pady=(4, 0))
 
@@ -279,14 +313,53 @@ class ProfileDialog(ctk.CTkToplevel):
     def _browse_local(self) -> None:
         chosen = filedialog.askdirectory(title="Choose local folder", parent=self)
         if chosen:
-            self.local_var.set(str(Path(chosen)))
+            path_str = str(Path(chosen))
+            self.local_var.set(path_str)
+            if self.volume_var.get().strip() and not self.rel_var.get().strip():
+                self.rel_var.set(ce.extract_relative_path(path_str))
+
+    def _detect_volume(self) -> None:
+        vols = ce.list_mounted_volumes()
+        labeled = [(root, lbl) for root, lbl in sorted(vols.items()) if lbl]
+        if not labeled:
+            messagebox.showinfo(APP, "No labeled volumes detected.", parent=self)
+            return
+        local_val = self.local_var.get().strip()
+        selected_label = ""
+        if len(local_val) >= 2 and local_val[1] == ":":
+            target_root = (local_val[:2] + "\\").upper()
+            for root, lbl in labeled:
+                if root.upper() == target_root:
+                    selected_label = lbl
+                    break
+        if not selected_label:
+            # Prefer a non-C: drive if present
+            for root, lbl in labeled:
+                if not root.upper().startswith("C:"):
+                    selected_label = lbl
+                    break
+        if not selected_label:
+            selected_label = labeled[0][1]
+        self.volume_var.set(selected_label)
+        if local_val and not self.rel_var.get().strip():
+            self.rel_var.set(ce.extract_relative_path(local_val))
+        listing = "\n".join(f"• {root}  →  {lbl}" for root, lbl in labeled)
+        messagebox.showinfo(APP, f"Selected volume label: {selected_label}\n\nDetected drives:\n{listing}", parent=self)
 
     def _save(self) -> None:
         name = self.name_var.get().strip() or "Cloud Sync"
         local = self.local_var.get().strip()
+        volume = self.volume_var.get().strip()
+        rel = self.rel_var.get().strip().strip("\\/")
         remote = self.remote_var.get().strip()
-        if not local or not remote:
-            messagebox.showwarning(APP, "Please provide both a Local Folder and a Remote Path.", parent=self)
+        if volume and not rel and local:
+            rel = ce.extract_relative_path(local)
+        if not remote or (not local and not (volume and rel)):
+            messagebox.showwarning(
+                APP,
+                "Please provide a Remote Path and either a Local Folder or an External Drive Volume Label + Relative Path.",
+                parent=self,
+            )
             return
         preset_rev = {"Standard": "standard", "Obsidian Vault": "obsidian", "Custom": "custom"}
         custom_lines = [
@@ -301,13 +374,16 @@ class ProfileDialog(ctk.CTkToplevel):
             messagebox.showwarning(APP, "Numeric settings must be whole numbers.", parent=self)
             return
 
-        mode = "two_way" if self.mode_var.get() == "Two-Way" else "one_way"
+        mode_rev = {"Two-Way": "two_way", "One-Way": "one_way", "Pull": "pull"}
+        mode = mode_rev.get(self.mode_var.get(), "two_way")
         if self.editing:
             p = ce.CloudProfile.from_dict(self.editing.to_dict())
         else:
             p = ce.CloudProfile()
         p.name = name
         p.local_path = local
+        p.volume_label = volume
+        p.relative_path = rel
         p.remote_path = remote
         p.archive_remote_path = self.archive_var.get().strip()
         p.mode = mode
@@ -321,6 +397,176 @@ class ProfileDialog(ctk.CTkToplevel):
         p.custom_filters = custom_lines
         p.normalized()
         self.on_save(p)
+        self.destroy()
+
+
+class AutomationDialog(ctk.CTkToplevel):
+    """Modal dialog to create or edit a generic AutomationJob."""
+
+    _SCHEDULE_TO_LABEL = {
+        "manual": "Manual",
+        "startup": "On Startup",
+        "interval": "Interval",
+        "startup_and_interval": "Startup + Interval",
+    }
+    _LABEL_TO_SCHEDULE = {v: k for k, v in _SCHEDULE_TO_LABEL.items()}
+
+    def __init__(self, parent, job: ae.AutomationJob | None, on_save):
+        super().__init__(parent)
+        self.on_save = on_save
+        self.editing = job
+        j = job or ae.AutomationJob()
+
+        self.title("Edit Automation" if job else "Add Automation Script")
+        self.geometry("540x560")
+        self.minsize(500, 500)
+        self.configure(fg_color=CANVAS)
+        self.transient(parent)
+        self.grab_set()
+        apply_dark_title_bar(self)
+        apply_window_icon(self)
+
+        scroll = ctk.CTkScrollableFrame(self, fg_color=CANVAS)
+        scroll.pack(fill="both", expand=True, padx=18, pady=(16, 8))
+
+        ctk.CTkLabel(
+            scroll,
+            text="Edit Automation" if job else "New Automation Script",
+            font=ctk.CTkFont("Segoe UI", 20, "bold"),
+            text_color=GOLD,
+        ).pack(anchor="w", pady=(0, 12))
+
+        self.name_var = tk.StringVar(value=j.name)
+        self.script_var = tk.StringVar(value=j.script_path)
+        self.args_var = tk.StringVar(value=j.arguments)
+        self.workdir_var = tk.StringVar(value=j.working_dir)
+        self.sched_var = tk.StringVar(value=self._SCHEDULE_TO_LABEL.get(j.schedule, "Manual"))
+        self.interval_var = tk.StringVar(value=str(j.interval_minutes))
+        self.enabled_var = tk.BooleanVar(value=j.enabled)
+        self.hidden_var = tk.BooleanVar(value=j.hidden)
+
+        self._field(scroll, "Name", self.name_var, "e.g. Desktop Auto-Organizer")
+
+        sp_lbl = ctk.CTkLabel(scroll, text="Script File Path", text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12, "bold"))
+        sp_lbl.pack(anchor="w", pady=(6, 2))
+        sp_row = ctk.CTkFrame(scroll, fg_color="transparent")
+        sp_row.pack(fill="x", pady=(0, 4))
+        ctk.CTkEntry(
+            sp_row, textvariable=self.script_var, placeholder_text="C:\\path\\to\\script.ps1",
+            fg_color=CARD, border_color=BORDER, text_color=TEXT, height=34
+        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkButton(
+            sp_row, text="Browse…", width=88, height=34, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, command=self._browse_script
+        ).pack(side="right")
+
+        self._field(scroll, "Arguments (optional)", self.args_var, "e.g. -GraceMinutes 10")
+
+        wd_lbl = ctk.CTkLabel(scroll, text="Working Directory (optional)", text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12, "bold"))
+        wd_lbl.pack(anchor="w", pady=(6, 2))
+        wd_row = ctk.CTkFrame(scroll, fg_color="transparent")
+        wd_row.pack(fill="x", pady=(0, 4))
+        ctk.CTkEntry(
+            wd_row, textvariable=self.workdir_var, placeholder_text="Defaults to script folder",
+            fg_color=CARD, border_color=BORDER, text_color=TEXT, height=34
+        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkButton(
+            wd_row, text="Browse…", width=88, height=34, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, command=self._browse_workdir
+        ).pack(side="right")
+
+        opt_row = ctk.CTkFrame(scroll, fg_color="transparent")
+        opt_row.pack(fill="x", pady=8)
+        left = ctk.CTkFrame(opt_row, fg_color="transparent")
+        left.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkLabel(left, text="Schedule", text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12, "bold")).pack(anchor="w")
+        ctk.CTkOptionMenu(
+            left, values=list(self._SCHEDULE_TO_LABEL.values()), variable=self.sched_var,
+            fg_color=CARD, button_color=EMERALD, text_color=TEXT
+        ).pack(fill="x", pady=(4, 0))
+
+        right = ctk.CTkFrame(opt_row, fg_color="transparent")
+        right.pack(side="right", fill="x", expand=True, padx=(8, 0))
+        ctk.CTkLabel(right, text="Interval (minutes)", text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12, "bold")).pack(anchor="w")
+        ctk.CTkEntry(
+            right, textvariable=self.interval_var, fg_color=CARD, border_color=BORDER, text_color=TEXT, height=32
+        ).pack(fill="x", pady=(4, 0))
+
+        sw_card = ctk.CTkFrame(scroll, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=12)
+        sw_card.pack(fill="x", pady=10)
+        ctk.CTkSwitch(
+            sw_card, text="Enabled", variable=self.enabled_var, progress_color=EMERALD, text_color=TEXT
+        ).pack(anchor="w", padx=14, pady=(10, 6))
+        ctk.CTkSwitch(
+            sw_card, text="Run Hidden (no console window)", variable=self.hidden_var, progress_color=GOLD, text_color=TEXT
+        ).pack(anchor="w", padx=14, pady=(4, 10))
+
+        footer = ctk.CTkFrame(self, fg_color=SIDEBAR, corner_radius=0)
+        footer.pack(fill="x", side="bottom")
+        ctk.CTkButton(
+            footer, text="Cancel", width=110, fg_color=CARD_ALT, hover_color=BORDER, text_color=TEXT,
+            command=self.destroy
+        ).pack(side="right", padx=(8, 18), pady=12)
+        ctk.CTkButton(
+            footer, text="Save Automation", width=150, fg_color=GOLD, hover_color=GOLD_HOVER, text_color=DARK,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"), command=self._save
+        ).pack(side="right", pady=12)
+
+    def _field(self, parent, label: str, var: tk.StringVar, placeholder: str) -> None:
+        ctk.CTkLabel(parent, text=label, text_color=TEXT, font=ctk.CTkFont("Segoe UI", 12, "bold")).pack(
+            anchor="w", pady=(6, 2)
+        )
+        ctk.CTkEntry(
+            parent, textvariable=var, placeholder_text=placeholder, fg_color=CARD,
+            border_color=BORDER, text_color=TEXT, height=34
+        ).pack(fill="x", pady=(0, 2))
+
+    def _browse_script(self) -> None:
+        chosen = filedialog.askopenfilename(
+            title="Select script or executable",
+            parent=self,
+            filetypes=[
+                ("Scripts & Executables", "*.ps1 *.bat *.cmd *.vbs *.exe *.py"),
+                ("All Files", "*.*"),
+            ],
+        )
+        if chosen:
+            path_str = str(Path(chosen))
+            self.script_var.set(path_str)
+            if not self.workdir_var.get().strip():
+                self.workdir_var.set(str(Path(path_str).parent))
+
+    def _browse_workdir(self) -> None:
+        chosen = filedialog.askdirectory(title="Choose working directory", parent=self)
+        if chosen:
+            self.workdir_var.set(str(Path(chosen)))
+
+    def _save(self) -> None:
+        name = self.name_var.get().strip() or "New Automation"
+        script = self.script_var.get().strip()
+        if not script:
+            messagebox.showwarning(APP, "Please select a Script File Path.", parent=self)
+            return
+        try:
+            interval = max(1, int(self.interval_var.get() or 60))
+        except ValueError:
+            messagebox.showwarning(APP, "Interval must be a whole number of minutes.", parent=self)
+            return
+
+        if self.editing:
+            job = ae.AutomationJob.from_dict(self.editing.to_dict())
+        else:
+            job = ae.AutomationJob()
+        job.name = name
+        job.script_path = script
+        job.arguments = self.args_var.get().strip()
+        job.working_dir = self.workdir_var.get().strip()
+        job.schedule = self._LABEL_TO_SCHEDULE.get(self.sched_var.get(), "manual")
+        job.interval_minutes = interval
+        job.enabled = bool(self.enabled_var.get())
+        job.hidden = bool(self.hidden_var.get())
+        job.normalized()
+        self.on_save(job)
         self.destroy()
 
 
@@ -439,17 +685,25 @@ class SahlSyncApp(ctk.CTk):
         # Zero-flicker widget & state caches
         self._dash_cards: dict[str, dict] = {}
         self._dash_card_signature: list[tuple] = []
+        self._auto_cards: dict[str, dict] = {}
+        self._auto_card_signature: list[tuple] = []
+        self._selected_auto_id: str | None = None
+        self._last_auto_log_key: tuple | None = None
         self._last_metrics: dict[str, object] = {}
         self._last_trace_key: tuple | None = None
         self._last_tray_key: tuple | None = None
         self._last_sb_key: tuple | None = None
         self._last_lan_activity: str | None = None
 
-        # Cloud engine
+        # Cloud & Automation engines
         self.engine = ce.CloudSyncRunner(on_update=self._schedule_ui_refresh)
+        self.automations = ae.AutomationRunner(on_update=self._schedule_ui_refresh)
         profiles = self.engine.list_profiles()
         if profiles:
             self._selected_profile_id = profiles[0].id
+        auto_jobs = self.automations.list_jobs()
+        if auto_jobs:
+            self._selected_auto_id = auto_jobs[0].id
 
         # Layout: left sidebar + main container
         self.grid_columnconfigure(1, weight=1)
@@ -464,11 +718,13 @@ class SahlSyncApp(ctk.CTk):
         self.pages: dict[str, ctk.CTkFrame] = {}
         self._build_dashboard_page()
         self._build_cloud_page()
+        self._build_automations_page()
         self._build_wifi_page()
         self._build_settings_page()
 
         self.show_page("dashboard")
         self.engine.start_scheduler()
+        self.automations.start_scheduler()
         self._start_tray()
         self._periodic_tick()
 
@@ -503,6 +759,7 @@ class SahlSyncApp(ctk.CTk):
         nav_items = [
             ("dashboard", "  Dashboard"),
             ("cloud", "  Cloud Sync"),
+            ("automations", "  Automations"),
             ("wifi", "  Phone Wi-Fi Sync"),
             ("settings", "  Settings & Tools"),
         ]
@@ -562,7 +819,13 @@ class SahlSyncApp(ctk.CTk):
             border_color=BORDER, border_width=1, text_color=TEXT,
             command=self.toggle_cloud_pause,
         )
-        self.dash_pause_btn.pack(side="right")
+        self.dash_pause_btn.pack(side="right", padx=(8, 0))
+        self.dash_eject_btn = ctk.CTkButton(
+            hdr, text="Stop Drive Sync (Safe Eject)", width=210, height=34,
+            fg_color="#2D2614", hover_color="#3F3318", border_color=AMBER, border_width=1,
+            text_color=AMBER, font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            command=self._handle_safe_eject_click,
+        )
 
         # 4 Hero Metric Cards
         metrics = ctk.CTkFrame(page, fg_color="transparent")
@@ -619,6 +882,26 @@ class SahlSyncApp(ctk.CTk):
             self._last_metrics["pause"] = pause_txt
             self.dash_pause_btn.configure(text=pause_txt)
 
+        has_ext = bool(self.engine.external_drive_labels())
+        ejected = self.engine.has_ejected_drives()
+        eject_state = (has_ext, ejected)
+        if self._last_metrics.get("eject") != eject_state:
+            self._last_metrics["eject"] = eject_state
+            if has_ext:
+                if ejected:
+                    self.dash_eject_btn.configure(
+                        text="Resume Drive Sync", fg_color="#0F2E22", hover_color="#174534",
+                        border_color=EMERALD_BRIGHT, text_color=EMERALD_BRIGHT,
+                    )
+                else:
+                    self.dash_eject_btn.configure(
+                        text="Stop Drive Sync (Safe Eject)", fg_color="#2D2614", hover_color="#3F3318",
+                        border_color=AMBER, text_color=AMBER,
+                    )
+                self.dash_eject_btn.pack(side="right")
+            else:
+                self.dash_eject_btn.pack_forget()
+
         profiles = self.engine.list_profiles()
         if not profiles:
             empty_sig = [("__empty__",)]
@@ -647,7 +930,7 @@ class SahlSyncApp(ctk.CTk):
                 ).pack(pady=(0, 24))
             return
 
-        signature = [(p.id, p.name, p.mode, p.online_only_dehydrate) for p in profiles]
+        signature = [(p.id, p.name, p.mode, p.online_only_dehydrate, p.volume_label) for p in profiles]
         if signature != self._dash_card_signature:
             for child in self.dash_profiles_scroll.winfo_children():
                 child.destroy()
@@ -691,12 +974,19 @@ class SahlSyncApp(ctk.CTk):
         top.pack(fill="x", padx=16, pady=(12, 4))
         name_lbl = ctk.CTkLabel(top, text=p.name, font=ctk.CTkFont("Segoe UI", 15, "bold"), text_color=TEXT)
         name_lbl.pack(side="left")
-        mode_text = "Two-Way" if p.mode == "two_way" else "One-Way"
+        mode_label_map = {"two_way": "Two-Way", "one_way": "One-Way", "pull": "Cloud → Local"}
+        mode_text = mode_label_map.get(p.mode, "One-Way")
         mode_lbl = ctk.CTkLabel(
             top, text=mode_text, font=ctk.CTkFont("Segoe UI", 10, "bold"),
             text_color=TEXT, fg_color=CARD_ALT, corner_radius=6, padx=8, pady=2
         )
         mode_lbl.pack(side="left", padx=(10, 4))
+        if p.volume_label:
+            vol_lbl = ctk.CTkLabel(
+                top, text=f"USB: {p.volume_label}", font=ctk.CTkFont("Segoe UI", 10, "bold"),
+                text_color=EMERALD_BRIGHT, fg_color="#102C2A", corner_radius=6, padx=8, pady=2
+            )
+            vol_lbl.pack(side="left", padx=4)
         online_lbl: ctk.CTkLabel | None = None
         if p.online_only_dehydrate:
             online_lbl = ctk.CTkLabel(
@@ -807,6 +1097,30 @@ class SahlSyncApp(ctk.CTk):
     def _open_trace(self, profile_id: str) -> None:
         self._selected_profile_id = profile_id
         self.show_page("cloud")
+
+    def _handle_safe_eject_click(self) -> None:
+        if self.engine.has_ejected_drives():
+            self.engine.resume_drive_sync()
+            self.refresh_all_views()
+            return
+        self._stop_drives_safe_eject()
+
+    def _stop_drives_safe_eject(self) -> None:
+        def worker():
+            self.engine.stop_drive_sync()
+            self.after(
+                0,
+                lambda: (
+                    self.refresh_all_views(),
+                    messagebox.showinfo(
+                        APP,
+                        "All external drive sync jobs stopped and file handles closed.\n"
+                        "You can now safely eject your drive.",
+                    ),
+                ),
+            )
+
+        threading.Thread(target=worker, daemon=True).start()
 
     # ------------------------------------------------------------------
     # Page 2: Cloud Sync (Profiles & Live Trace)
@@ -952,11 +1266,300 @@ class SahlSyncApp(ctk.CTk):
         except Exception:
             at_bottom = True
 
-        text = "\n".join(logs) if logs else f"Ready — {current.local_path}  ↔  {current.remote_path}\n"
+        arrow = "↔" if current.mode == "two_way" else ("←" if current.mode == "pull" else "→")
+        vol_note = f"  [USB: {current.volume_label}]" if current.volume_label else ""
+        text = "\n".join(logs) if logs else f"Ready{vol_note} — {current.local_path}  {arrow}  {current.remote_path}\n"
         self.trace_box.delete("1.0", "end")
         self.trace_box.insert("1.0", text)
         if switched_profile or at_bottom:
             self.trace_box.see("end")
+
+    # ------------------------------------------------------------------
+    # Page 2b: Automations Hub
+    # ------------------------------------------------------------------
+    def _build_automations_page(self) -> None:
+        page = ctk.CTkFrame(self.main_area, fg_color=CANVAS)
+        self.pages["automations"] = page
+
+        hdr = ctk.CTkFrame(page, fg_color="transparent")
+        hdr.pack(fill="x", padx=24, pady=(20, 10))
+        ctk.CTkLabel(
+            hdr, text="Automations", font=ctk.CTkFont("Segoe UI", 24, "bold"), text_color=TEXT
+        ).pack(side="left")
+        ctk.CTkButton(
+            hdr, text="Run Enabled", width=116, height=34, fg_color=EMERALD, hover_color=EMERALD_BRIGHT,
+            text_color=DARK, font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            command=self.automations.trigger_all_enabled,
+        ).pack(side="right", padx=(8, 0))
+        ctk.CTkButton(
+            hdr, text="+ Add Script", width=124, height=34, fg_color=GOLD, hover_color=GOLD_HOVER,
+            text_color=DARK, font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            command=lambda: AutomationDialog(self, None, self._save_automation),
+        ).pack(side="right")
+
+        self.auto_scroll = ctk.CTkScrollableFrame(page, fg_color=CANVAS, height=260)
+        self.auto_scroll.pack(fill="both", expand=True, padx=20, pady=(0, 10))
+
+        # Lower Live Script Log Viewer
+        log_card = ctk.CTkFrame(page, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        log_card.pack(fill="x", padx=24, pady=(0, 16))
+        log_hdr = ctk.CTkFrame(log_card, fg_color="transparent")
+        log_hdr.pack(fill="x", padx=14, pady=(10, 6))
+        self.auto_log_title = ctk.CTkLabel(
+            log_hdr, text="Live Script Log Viewer", font=ctk.CTkFont("Segoe UI", 13, "bold"), text_color=GOLD
+        )
+        self.auto_log_title.pack(side="left")
+        ctk.CTkButton(
+            log_hdr, text="Clear View", width=84, height=28, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, command=self._clear_selected_auto_logs
+        ).pack(side="right", padx=(6, 0))
+        ctk.CTkButton(
+            log_hdr, text="Open Log File", width=104, height=28, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, command=self._open_selected_auto_log_file
+        ).pack(side="right")
+        self.auto_log_box = ctk.CTkTextbox(
+            log_card, height=150, fg_color=TERMINAL, text_color="#C7D9D4",
+            font=ctk.CTkFont("Consolas", 10), border_color=BORDER, border_width=1
+        )
+        self.auto_log_box.pack(fill="x", padx=14, pady=(0, 12))
+
+    @staticmethod
+    def _format_auto_schedule(job: ae.AutomationJob) -> str:
+        mins = max(1, int(job.interval_minutes or 60))
+        if mins % 60 == 0 and mins >= 60:
+            unit = f"{mins // 60}h"
+        else:
+            unit = f"{mins}m"
+        if job.schedule == "startup":
+            return "On Startup"
+        if job.schedule == "interval":
+            return f"Every {unit}"
+        if job.schedule == "startup_and_interval":
+            return f"Startup + Every {unit}"
+        return "Manual"
+
+    @staticmethod
+    def _auto_meta_text(job: ae.AutomationJob) -> str:
+        parts = [job.script_path or "(no script)"]
+        if job.last_run_at:
+            parts.append(f"Last: {job.last_run_at.replace('T', ' ').replace('Z', '')}")
+        if job.last_exit_code is not None:
+            parts.append(f"Exit {job.last_exit_code}")
+        if job.last_duration_sec > 0:
+            parts.append(f"{job.last_duration_sec:.1f}s")
+        return "  •  ".join(parts)
+
+    def _save_automation(self, job: ae.AutomationJob) -> None:
+        self.automations.upsert_job(job)
+        self._selected_auto_id = job.id
+        self.refresh_all_views()
+
+    def _delete_automation(self, job_id: str) -> None:
+        job = self.automations.get_job(job_id)
+        if not job:
+            return
+        if messagebox.askyesno(APP, f"Delete automation '{job.name}'?\n(The script file is NOT deleted.)"):
+            self.automations.delete_job(job_id)
+            remaining = self.automations.list_jobs()
+            self._selected_auto_id = remaining[0].id if remaining else None
+            self.refresh_all_views()
+
+    def _select_auto_logs(self, job_id: str) -> None:
+        self._selected_auto_id = job_id
+        self._render_automations_page()
+
+    def _clear_selected_auto_logs(self) -> None:
+        if self._selected_auto_id:
+            self.automations.clear_logs(self._selected_auto_id)
+            self._last_auto_log_key = None
+            self._render_automations_page()
+
+    def _open_selected_auto_log_file(self) -> None:
+        if not self._selected_auto_id:
+            return
+        log_path = self.automations.log_file_for(self._selected_auto_id)
+        log_path.touch(exist_ok=True)
+        if os.name == "nt":
+            os.startfile(str(log_path))  # type: ignore[attr-defined]
+
+    def _build_automation_card(self, parent, job: ae.AutomationJob) -> dict:
+        fg, bg, pill_text = AUTO_STATE_COLORS.get(job.last_status, AUTO_STATE_COLORS["idle"])
+        ext = Path(job.script_path).suffix.upper() or "SCRIPT"
+        sched_text = self._format_auto_schedule(job)
+
+        card = ctk.CTkFrame(parent, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
+        card.pack(fill="x", padx=4, pady=6)
+
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=16, pady=(12, 4))
+        ctk.CTkLabel(top, text=job.name, font=ctk.CTkFont("Segoe UI", 15, "bold"), text_color=TEXT).pack(side="left")
+        ctk.CTkLabel(
+            top, text=ext, font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=GOLD, fg_color="#2D2614", corner_radius=6, padx=7, pady=2
+        ).pack(side="left", padx=(8, 4))
+        ctk.CTkLabel(
+            top, text=sched_text, font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=TEXT, fg_color=CARD_ALT, corner_radius=6, padx=8, pady=2
+        ).pack(side="left", padx=4)
+
+        pill_lbl = ctk.CTkLabel(
+            top, text=pill_text, font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=fg, fg_color=bg, corner_radius=6, padx=8, pady=2
+        )
+        pill_lbl.pack(side="right", padx=(8, 0))
+
+        sw_var = tk.BooleanVar(value=job.enabled)
+        ctk.CTkSwitch(
+            top, text="", width=42, variable=sw_var, progress_color=EMERALD,
+            command=lambda jid=job.id, v=sw_var: self.automations.set_enabled(jid, v.get()),
+        ).pack(side="right")
+
+        meta_text = self._auto_meta_text(job)
+        meta_lbl = ctk.CTkLabel(
+            card, text=meta_text, text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11),
+            wraplength=680, justify="left"
+        )
+        meta_lbl.pack(anchor="w", padx=16)
+
+        err_lbl = ctk.CTkLabel(
+            card, text=f"⚠ {job.last_error}" if job.last_error else "", text_color=CORAL,
+            font=ctk.CTkFont("Segoe UI", 11), wraplength=680, justify="left"
+        )
+        if job.last_error:
+            err_lbl.pack(anchor="w", padx=16, pady=(2, 0))
+
+        btns = ctk.CTkFrame(card, fg_color="transparent")
+        btns.pack(fill="x", padx=16, pady=(8, 12))
+        ctk.CTkButton(
+            btns, text="Run Now", width=88, height=30, fg_color=EMERALD, hover_color=EMERALD_BRIGHT,
+            text_color=DARK, font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            command=lambda jid=job.id: (self._select_auto_logs(jid), self.automations.trigger_run(jid)),
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            btns, text="Stop", width=66, height=30, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, font=ctk.CTkFont("Segoe UI", 11),
+            command=lambda jid=job.id: self.automations.stop_job(jid),
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            btns, text="Logs", width=66, height=30, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=GOLD, font=ctk.CTkFont("Segoe UI", 11),
+            command=lambda jid=job.id: self._select_auto_logs(jid),
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            btns, text="Edit", width=64, height=30, fg_color=CARD_ALT, hover_color=BORDER,
+            text_color=TEXT, font=ctk.CTkFont("Segoe UI", 11),
+            command=lambda jid=job.id: AutomationDialog(self, self.automations.get_job(jid), self._save_automation),
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            btns, text="Delete", width=72, height=30, fg_color=CARD_ALT, hover_color="#3B1518",
+            text_color=CORAL, font=ctk.CTkFont("Segoe UI", 11),
+            command=lambda jid=job.id: self._delete_automation(jid),
+        ).pack(side="left")
+
+        return {
+            "pill_lbl": pill_lbl,
+            "sw_var": sw_var,
+            "meta_lbl": meta_lbl,
+            "err_lbl": err_lbl,
+            "btns": btns,
+            "last": {
+                "pill": (pill_text, fg, bg),
+                "enabled": job.enabled,
+                "meta": meta_text,
+                "error": job.last_error,
+            },
+        }
+
+    def _update_automation_card(self, entry: dict, job: ae.AutomationJob) -> None:
+        last = entry["last"]
+        fg, bg, pill_text = AUTO_STATE_COLORS.get(job.last_status, AUTO_STATE_COLORS["idle"])
+        pill_key = (pill_text, fg, bg)
+        if last["pill"] != pill_key:
+            last["pill"] = pill_key
+            entry["pill_lbl"].configure(text=pill_text, text_color=fg, fg_color=bg)
+        if last["enabled"] != job.enabled:
+            last["enabled"] = job.enabled
+            entry["sw_var"].set(job.enabled)
+        meta_text = self._auto_meta_text(job)
+        if last["meta"] != meta_text:
+            last["meta"] = meta_text
+            entry["meta_lbl"].configure(text=meta_text)
+        if last["error"] != job.last_error:
+            was_empty = not last["error"]
+            last["error"] = job.last_error
+            if job.last_error:
+                entry["err_lbl"].configure(text=f"⚠ {job.last_error}")
+                if was_empty:
+                    entry["err_lbl"].pack(anchor="w", padx=16, pady=(2, 0), before=entry["btns"])
+            else:
+                entry["err_lbl"].pack_forget()
+
+    def _render_automations_page(self) -> None:
+        jobs = self.automations.list_jobs()
+        if not jobs:
+            empty_sig = [("__empty__",)]
+            if self._auto_card_signature != empty_sig:
+                for child in self.auto_scroll.winfo_children():
+                    child.destroy()
+                self._auto_cards.clear()
+                self._auto_card_signature = empty_sig
+                empty = ctk.CTkFrame(
+                    self.auto_scroll, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14
+                )
+                empty.pack(fill="x", padx=4, pady=8)
+                ctk.CTkLabel(
+                    empty, text="No Automation Scripts Yet",
+                    font=ctk.CTkFont("Segoe UI", 16, "bold"), text_color=GOLD
+                ).pack(pady=(22, 6))
+                ctk.CTkLabel(
+                    empty,
+                    text="Add any .ps1, .bat, .cmd, .vbs, .py, or .exe script to run on demand, at startup, or on a schedule.",
+                    text_color=MUTED, wraplength=480, justify="center"
+                ).pack(pady=(0, 14))
+                ctk.CTkButton(
+                    empty, text="+ Add Your First Script", fg_color=GOLD, hover_color=GOLD_HOVER,
+                    text_color=DARK, font=ctk.CTkFont("Segoe UI", 13, "bold"), height=36,
+                    command=lambda: AutomationDialog(self, None, self._save_automation),
+                ).pack(pady=(0, 22))
+            log_key = ("__empty__",)
+            if self._last_auto_log_key != log_key:
+                self._last_auto_log_key = log_key
+                self.auto_log_title.configure(text="Live Script Log Viewer")
+                self.auto_log_box.delete("1.0", "end")
+                self.auto_log_box.insert("1.0", "No automation scripts configured yet.\n")
+            return
+
+        sig = [(j.id, j.name, j.script_path, j.schedule, j.interval_minutes) for j in jobs]
+        if sig != self._auto_card_signature:
+            for child in self.auto_scroll.winfo_children():
+                child.destroy()
+            self._auto_cards.clear()
+            self._auto_card_signature = sig
+            for j in jobs:
+                self._auto_cards[j.id] = self._build_automation_card(self.auto_scroll, j)
+        else:
+            for j in jobs:
+                entry = self._auto_cards.get(j.id)
+                if entry is not None:
+                    self._update_automation_card(entry, j)
+
+        current = next((j for j in jobs if j.id == self._selected_auto_id), jobs[0])
+        self._selected_auto_id = current.id
+        logs = self.automations.get_logs(current.id)
+        log_key = (current.id, len(logs), logs[-1] if logs else "")
+        if log_key != self._last_auto_log_key:
+            prev_id = self._last_auto_log_key[0] if self._last_auto_log_key else None
+            self._last_auto_log_key = log_key
+            self.auto_log_title.configure(text=f"Live Script Log Viewer — {current.name}")
+            try:
+                at_bottom = self.auto_log_box.yview()[1] >= 0.95
+            except Exception:
+                at_bottom = True
+            text = "\n".join(logs) if logs else f"Ready — {current.script_path}\nClick 'Run Now' to execute and stream output.\n"
+            self.auto_log_box.delete("1.0", "end")
+            self.auto_log_box.insert("1.0", text)
+            if prev_id != current.id or at_bottom:
+                self.auto_log_box.see("end")
 
     # ------------------------------------------------------------------
     # Page 3: Phone Wi-Fi Sync (100% compatible with sahl_sync_lan.py)
@@ -1408,6 +2011,8 @@ class SahlSyncApp(ctk.CTk):
             self._render_dashboard()
         elif self._active_page == "cloud":
             self._render_cloud_page()
+        elif self._active_page == "automations":
+            self._render_automations_page()
         self._update_tray()
 
     def _periodic_tick(self) -> None:
@@ -1457,6 +2062,10 @@ class SahlSyncApp(ctk.CTk):
         menu = pystray.Menu(
             pystray.MenuItem("Open Sahl Sync", later(self.show), default=True),
             pystray.MenuItem("Sync All Now", later(self.engine.trigger_sync_all)),
+            pystray.MenuItem(
+                "Stop Drive Sync (Safe Eject)",
+                later(self._stop_drives_safe_eject),
+            ),
             pystray.MenuItem(
                 lambda _i: "Resume Cloud Sync" if self.engine.paused else "Pause Cloud Sync",
                 later(self.toggle_cloud_pause),
@@ -1513,6 +2122,7 @@ class SahlSyncApp(ctk.CTk):
 
     def close(self) -> None:
         self.engine.stop()
+        self.automations.stop()
         self.stop_lan()
         if self.tray:
             try:

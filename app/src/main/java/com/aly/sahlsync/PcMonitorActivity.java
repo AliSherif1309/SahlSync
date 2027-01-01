@@ -180,7 +180,7 @@ public final class PcMonitorActivity extends Activity {
 
    LinearLayout pills = new LinearLayout(this);
    pills.setOrientation(LinearLayout.HORIZONTAL);
-   String modeText = "two_way".equals(p.mode) ? "Two-Way" : "One-Way";
+   String modeText = "two_way".equals(p.mode) ? "Two-Way" : ("pull".equals(p.mode) ? "Cloud → Local" : "One-Way");
    pills.addView(SahlTheme.badge(this, modeText, Color.parseColor("#1D3330"), SahlTheme.TEXT));
    if (p.onlineOnlyDehydrate) {
     TextView online = SahlTheme.badge(this, "Online-Only", Color.parseColor("#2D2614"), SahlTheme.GOLD);
@@ -213,6 +213,8 @@ public final class PcMonitorActivity extends Activity {
 
  private TextView stateBadge(String state) {
   if ("syncing".equals(state)) return SahlTheme.badge(this, "Syncing", Color.parseColor("#102845"), Color.parseColor("#60A5FA"));
+  if ("queued".equals(state)) return SahlTheme.badge(this, "Queued", Color.parseColor("#2A2411"), Color.parseColor("#F59E0B"));
+  if ("unplugged".equals(state)) return SahlTheme.badge(this, "Unplugged", Color.parseColor("#1E293B"), Color.parseColor("#94A3B8"));
   if ("paused".equals(state)) return SahlTheme.badge(this, "Paused", Color.parseColor("#33250B"), Color.parseColor("#F59E0B"));
   if ("error".equals(state)) return SahlTheme.badge(this, "Attention", Color.parseColor("#3B1518"), Color.parseColor("#EF4444"));
   return SahlTheme.badge(this, "Ready", Color.parseColor("#0F2E22"), Color.parseColor("#2ECC71"));
