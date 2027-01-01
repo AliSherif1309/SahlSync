@@ -1,4 +1,4 @@
-"""Sahl Sync for PC (v2.0.1) — Premium Emerald & Gold Cloud + Wi-Fi Sync Suite.
+"""Sahl Sync for PC (v2.0.2) — Premium Emerald & Gold Cloud + Wi-Fi Sync Suite.
 
 Features:
 - Cloud Sync Engine (rclone + OneDrive Files On-Demand auto-dehydration)
@@ -26,7 +26,7 @@ import customtkinter as ctk
 import cloud_engine as ce
 
 APP = "Sahl Sync"
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 STATE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SahlSync"
 SETTINGS = STATE / "pc.json"
 PAIRING = STATE / "pairing.json"
@@ -323,6 +323,30 @@ class ProfileDialog(ctk.CTkToplevel):
         self.destroy()
 
 
+def _ensure_app_icon() -> Path | None:
+    """Generate a crisp Emerald & Gold .ico file in STATE for the window titlebar and taskbar."""
+    ico_path = STATE / "sahl_sync.ico"
+    try:
+        from PIL import Image, ImageDraw
+
+        STATE.mkdir(parents=True, exist_ok=True)
+        size = 256
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.ellipse((8, 8, 248, 248), fill=EMERALD_BRIGHT)
+        draw.ellipse((52, 52, 204, 204), fill=CANVAS)
+        draw.arc((78, 70, 178, 138), 180, 360, fill=GOLD, width=20)
+        draw.arc((78, 118, 178, 186), 0, 180, fill=GOLD, width=20)
+        img.save(
+            ico_path,
+            format="ICO",
+            sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+        )
+        return ico_path
+    except Exception:
+        return None
+
+
 class SahlSyncApp(ctk.CTk):
     def __init__(self, minimized: bool = False):
         super().__init__()
@@ -333,6 +357,14 @@ class SahlSyncApp(ctk.CTk):
         self.configure(fg_color=CANVAS)
         self.protocol("WM_DELETE_WINDOW", self.hide)
         apply_dark_title_bar(self)
+        try:
+            ico_path = _ensure_app_icon()
+            if ico_path and ico_path.is_file():
+                self.iconbitmap(str(ico_path))
+                # Re-apply after CustomTkinter's delayed default icon override
+                self.after(250, lambda p=str(ico_path): self._apply_window_icon(p))
+        except Exception:
+            pass
 
         # LAN state
         self.lan_settings = load_lan_settings()
@@ -1195,6 +1227,12 @@ class SahlSyncApp(ctk.CTk):
         if self._active_page == "dashboard":
             self._render_dashboard()
         self.after(2500, self._periodic_tick)
+
+    def _apply_window_icon(self, ico_path: str) -> None:
+        try:
+            self.iconbitmap(ico_path)
+        except Exception:
+            pass
 
     def _tray_image(self):
         from PIL import Image, ImageDraw

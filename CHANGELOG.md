@@ -1,3 +1,8 @@
+## 2.0.2
+- Fixed `rclone bisync` exit code `7` by passing a local same-drive path to `--backup-dir1` instead of a remote `gdrive:` path, and validating that `--backup-dir2` matches the remote prefix of `remote_path`.
+- Added clean `INIT_BISYNC` completion state (`100%`, `idle` / `READY`, `BISYNC_ACTIVE`, `"Two-way sync active"`).
+- Generated and applied a custom Emerald & Gold Sahl Sync window/taskbar `.ico` icon in the PC app.
+
 ## 2.0.1
 - Fixed Android unit tests in `PcStatusTest` to run under Robolectric so `org.json.JSONObject` tests pass in CI.
 

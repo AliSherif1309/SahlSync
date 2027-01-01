@@ -1,4 +1,4 @@
-"""Cloud Sync engine for Sahl Sync for PC (v2.0.1).
+"""Cloud Sync engine for Sahl Sync for PC (v2.0.2).
 
 Wraps rclone with:
 - Native Win32 OneDrive Files On-Demand metadata scanning & dehydration (ctypes, no content reads)
@@ -27,7 +27,7 @@ import time
 from typing import Callable, Optional
 import uuid
 
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.0.2"
 SENTINEL_NAME = "RCLONE_TEST"
 STATUS_FILE_NAME = "_sahl_pc_status.json"
 COMMAND_FILE_NAME = "_sahl_pc_command.json"
@@ -594,12 +594,38 @@ def build_seeding_command(
     ]
 
 
+def _safe_profile_id(profile_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", profile_id or "default")
+
+
+def _same_remote(remote_a: str, remote_b: str) -> bool:
+    """Return True when both paths share the same rclone remote prefix (e.g. 'gdrive:')."""
+    if not remote_a or not remote_b or ":" not in remote_a or ":" not in remote_b:
+        return False
+    prefix_a = remote_a.split(":", 1)[0].strip().lower()
+    prefix_b = remote_b.split(":", 1)[0].strip().lower()
+    return bool(prefix_a) and prefix_a == prefix_b
+
+
+def _resolve_local_backup_dir(profile: CloudProfile, stamp: str) -> str:
+    """Return a local backup directory on the same drive/volume as profile.local_path."""
+    safe_id = _safe_profile_id(profile.id)
+    local_anchor = Path(profile.local_path).anchor if profile.local_path else ""
+    state_anchor = STATE_DIR.anchor
+    if os.name != "nt" or not local_anchor or local_anchor.lower() == state_anchor.lower():
+        return str(STATE_DIR / "local_archive" / safe_id / stamp)
+    return str(Path(local_anchor) / ".SahlSyncArchive" / safe_id / stamp)
+
+
 def build_bisync_command(
     rclone_exe: str,
     profile: CloudProfile,
     filter_file: Path,
     resync: bool = False,
+    stamp: Optional[str] = None,
 ) -> list[str]:
+    run_stamp = stamp or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    local_backup_dir = _resolve_local_backup_dir(profile, run_stamp)
     cmd = [
         rclone_exe,
         "bisync",
@@ -619,13 +645,11 @@ def build_bisync_command(
         "--conflict-loser", "num",
         "--drive-skip-gdocs",
         "--filters-file", str(filter_file),
+        "--backup-dir1", local_backup_dir,
     ])
-    if profile.archive_remote_path:
+    if profile.archive_remote_path and _same_remote(profile.remote_path, profile.archive_remote_path):
         archive = profile.archive_remote_path.rstrip("/")
-        cmd.extend([
-            "--backup-dir1", f"{archive}/local",
-            "--backup-dir2", f"{archive}/remote",
-        ])
+        cmd.extend(["--backup-dir2", f"{archive}/{run_stamp}"])
     cmd.extend([
         "--stats", "15s",
         "--stats-one-line",
@@ -1122,9 +1146,18 @@ class CloudSyncRunner:
                     return
                 if code != 0:
                     raise RuntimeError(f"Initial bisync failed (exit {code})")
-                profile.stage = "BISYNC_ACTIVE"
-                save_profiles(self.profiles, self.profiles_file)
-                self._finish_ok(profile, "Two-way bisync initialized")
+                with self._lock:
+                    profile.stage = "BISYNC_ACTIVE"
+                    profile.percent = 100.0
+                    profile.last_error = ""
+                    profile.last_status = "idle"
+                    profile.speed_text = ""
+                    profile.eta_text = ""
+                    profile.current_action = "Two-way sync active"
+                    profile.last_run_at = utc_now_iso()
+                    save_profiles(self.profiles, self.profiles_file)
+                self.append_log(profile.id, "Two-way sync active")
+                self._notify()
                 return
 
             if profile.stage == "BISYNC_ACTIVE" and not cancel_ev.is_set():
