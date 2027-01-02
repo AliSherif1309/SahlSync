@@ -63,6 +63,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.5.0'
+      - name: Cache Robolectric SDK jars
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: robolectric-m2-${{ runner.os }}-${{ hashFiles('app/build.gradle') }}
+          restore-keys: |
+            robolectric-m2-${{ runner.os }}-
       - name: Thmanyah font (unlocked here, packed scrambled; font files are never published)
         if: steps.version.outputs.publish == 'true'
         env:
