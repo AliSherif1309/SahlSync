@@ -35,6 +35,10 @@ final class BackupRetry {
   for(int depth=0;error!=null&&depth<8;depth++,error=error.getCause()){
    if(error instanceof UnknownHostException||error instanceof SocketTimeoutException
     ||error instanceof SocketException||error instanceof java.io.EOFException)return true;
+   if(error instanceof javax.net.ssl.SSLException
+    &&!(error instanceof javax.net.ssl.SSLHandshakeException)
+    &&!(error instanceof javax.net.ssl.SSLPeerUnverifiedException)
+    &&!(error instanceof javax.net.ssl.SSLKeyException))return true;
   }
   return false;
  }

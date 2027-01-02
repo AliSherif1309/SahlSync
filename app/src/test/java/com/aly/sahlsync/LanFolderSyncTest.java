@@ -40,6 +40,33 @@ public class LanFolderSyncTest {
   assertEquals(SKIP,LanFolderSync.plan(TWO_WAY,"","a",0,1,"a",complete,true));
  }
 
+ @Test public void needsPhoneHashSkipsGuaranteedSkipsAndConflicts(){
+  // Phone-only files
+  assertFalse(LanFolderSync.needsPhoneHash(RECEIVE_ONLY,false,100,-1,5,0));
+  assertTrue(LanFolderSync.needsPhoneHash(SEND_ONLY,false,100,-1,5,0));
+  assertTrue(LanFolderSync.needsPhoneHash(TWO_WAY,false,100,-1,5,0));
+
+  // Same size -> hash needed to confirm UNCHANGED
+  assertTrue(LanFolderSync.needsPhoneHash(RECEIVE_ONLY,true,100,100,5,1));
+  assertTrue(LanFolderSync.needsPhoneHash(SEND_ONLY,true,100,100,1,5));
+  assertTrue(LanFolderSync.needsPhoneHash(TWO_WAY,true,100,100,1,1));
+
+  // Different size + tie/unknown mtime -> guaranteed CONFLICT, no hash needed
+  assertFalse(LanFolderSync.needsPhoneHash(TWO_WAY,true,100,200,5,5));
+  assertFalse(LanFolderSync.needsPhoneHash(TWO_WAY,true,100,200,0,5));
+  assertFalse(LanFolderSync.needsPhoneHash(TWO_WAY,true,100,200,5,0));
+
+  // Different size + one-way guaranteed SKIP
+  assertFalse(LanFolderSync.needsPhoneHash(RECEIVE_ONLY,true,100,200,5,1));
+  assertFalse(LanFolderSync.needsPhoneHash(SEND_ONLY,true,100,200,1,5));
+
+  // Different size + will actually transfer -> hash needed
+  assertTrue(LanFolderSync.needsPhoneHash(RECEIVE_ONLY,true,100,200,1,5));
+  assertTrue(LanFolderSync.needsPhoneHash(SEND_ONLY,true,100,200,5,1));
+  assertTrue(LanFolderSync.needsPhoneHash(TWO_WAY,true,100,200,5,1));
+  assertTrue(LanFolderSync.needsPhoneHash(TWO_WAY,true,100,200,1,5));
+ }
+
  @Test public void remappingClearsThePreviousBaselineAndRotatesTheArchiveKey(){
   LanPairs.Pair pair=new LanPairs.Pair("pair","Pair");
   pair.tree="old";pair.code="SAHL1 address legacy token";pair.legacyArchive=true;

@@ -109,6 +109,17 @@ final class LanPairs {
   }
  }
 
+ boolean updateCode(Pair run,String originalCode,String newCode)throws JSONException{
+  synchronized(LanPairs.class){
+   Pair current=get(run.id);
+   if(current==null||!current.tree.equals(run.tree)||!current.archiveKey.equals(run.archiveKey)
+    ||!current.code.equals(originalCode))return false;
+   current.code=newCode;
+   update(current);
+   return true;
+  }
+ }
+
  void recordResult(Pair run,String originalCode)throws JSONException{
   synchronized(LanPairs.class){
    Pair current=get(run.id);

@@ -198,6 +198,58 @@ class LanCompanionTest(unittest.TestCase):
             with lan.HASH_LOCK:
                 self.assertIn(first, lan.HASHES.values())
 
+    def test_http11_keep_alive_and_error_closes_connection(self):
+        host, port = self.server.server_address
+        auth = {"Authorization": "Bearer " + self.token}
+        client = http.client.HTTPSConnection(host, port, context=self.client_tls, timeout=10)
+        try:
+            client.connect()
+            sock = client.sock
+
+            client.request("GET", "/v1/ping", headers=auth)
+            resp = client.getresponse()
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.version, 11)
+            resp.read()
+            self.assertIs(client.sock, sock)
+
+            client.request("GET", "/v1/manifest", headers=auth)
+            resp = client.getresponse()
+            self.assertEqual(resp.status, 200)
+            manifest = json.loads(resp.read())
+            self.assertIn("pc.txt", manifest["files"])
+            self.assertIs(client.sock, sock)
+
+            client.request("GET", "/v1/file?path=pc.txt",
+                           headers=dict(auth, **{"If-Match": self.digest(b"from PC")}))
+            resp = client.getresponse()
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.read(), b"from PC")
+            self.assertIs(client.sock, sock)
+
+            payload = b"keepalive upload"
+            client.request("PUT", "/v1/file?path=notes/ka.txt", body=payload,
+                           headers=dict(auth, **{"If-Match": "missing",
+                                                 "X-Sahl-SHA256": self.digest(payload),
+                                                 "Content-Length": str(len(payload))}))
+            resp = client.getresponse()
+            self.assertEqual(resp.status, 200)
+            resp.read()
+            self.assertIs(client.sock, sock)
+
+            # Error response (412) must request connection close cleanly.
+            client.request("GET", "/v1/file?path=pc.txt",
+                           headers=dict(auth, **{"If-Match": "0" * 64}))
+            resp = client.getresponse()
+            self.assertEqual(resp.status, 412)
+            resp.read()
+            self.assertTrue(resp.will_close)
+        finally:
+            client.close()
+
+        # A fresh connection immediately succeeds after the closed error response.
+        self.assertEqual(self.request("GET", "/v1/ping")[0], 200)
+
 
 if __name__ == "__main__":
     unittest.main()
