@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
 import ssl
 import stat
@@ -33,27 +34,36 @@ RESERVED = re.compile(r"(?i)(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:
 def init_hash_cache(db_path):
     global HASH_DB
     HASH_DB = db_path
-    with sqlite3.connect(db_path) as conn:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS hashes("
-            "path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ino INTEGER NOT NULL, digest TEXT NOT NULL)"
-        )
-        with HASH_LOCK:
-            for path, size, mtime_ns, ino, digest in conn.execute("SELECT path, size, mtime_ns, ino, digest FROM hashes"):
-                HASHES[(path, size, mtime_ns, ino)] = digest
+    conn = sqlite3.connect(db_path)
+    try:
+        with conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS hashes("
+                "path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ino INTEGER NOT NULL, digest TEXT NOT NULL)"
+            )
+            with HASH_LOCK:
+                for path, size, mtime_ns, ino, digest in conn.execute("SELECT path, size, mtime_ns, ino, digest FROM hashes"):
+                    HASHES[(path, size, mtime_ns, ino)] = digest
+    finally:
+        conn.close()
 
 
 def save_hash_batch(entries):
     if not HASH_DB or not entries:
         return
+    conn = None
     try:
-        with sqlite3.connect(HASH_DB) as conn:
+        conn = sqlite3.connect(HASH_DB)
+        with conn:
             conn.executemany(
                 "INSERT OR REPLACE INTO hashes(path, size, mtime_ns, ino, digest) VALUES(?, ?, ?, ?, ?)",
                 entries,
             )
     except sqlite3.Error:
         pass
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def parts(name):
@@ -173,8 +183,10 @@ def destination(root, name, create=False):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def setup(self):
-        self.request.settimeout(30)
+        self.request.settimeout(60)
         super().setup()
 
     def log_message(self, *args):
@@ -190,6 +202,7 @@ class Handler(BaseHTTPRequestHandler):
         self.handle_request("delete")
 
     def safe_send_error(self, code):
+        self.close_connection = True
         try:
             self.send_error(code)
         except (BrokenPipeError, ConnectionResetError, TimeoutError, ssl.SSLError, OSError):
@@ -245,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OverflowError, UnicodeError):
             self.safe_send_error(409)
         except (BrokenPipeError, ConnectionResetError, TimeoutError, ssl.SSLError):
-            pass
+            self.close_connection = True
         except OSError:
             self.safe_send_error(500)
 
@@ -260,7 +273,7 @@ class Handler(BaseHTTPRequestHandler):
         path = destination(self.folder, name)
         info = inspect_file(path)
         if self.headers.get("If-Match") != info["hash"]:
-            self.send_error(412)
+            self.safe_send_error(412)
             return
         length = info["size"]
         offset = 0
@@ -268,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
         if requested:
             match = re.fullmatch(r"bytes=([0-9]+)-", requested)
             if not match or not 0 <= int(match[1]) < length:
-                self.send_error(416)
+                self.safe_send_error(416)
                 return
             offset = int(match[1])
         with path.open("rb") as stream:
@@ -283,6 +296,7 @@ class Handler(BaseHTTPRequestHandler):
             while remaining:
                 block = stream.read(min(BLOCK, remaining))
                 if not block:
+                    self.close_connection = True
                     break
                 self.wfile.write(block)
                 remaining -= len(block)
@@ -341,7 +355,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Invalid upload range")
         offset = self.resumable_offset(data, info, ticket)
         if offset != start:
-            self.send_error(409)
+            self.safe_send_error(409)
             return
         if not start:
             # Truncate the previous partial before publishing metadata for this file.
@@ -371,12 +385,12 @@ class Handler(BaseHTTPRequestHandler):
         if current != ticket["expected"]:
             data.unlink(missing_ok=True)
             info.unlink(missing_ok=True)
-            self.send_error(412)
+            self.safe_send_error(412)
             return
         try:
             self.publish(data, path, current)
         except FileExistsError:
-            self.send_error(412)
+            self.safe_send_error(412)
             return
         data.unlink(missing_ok=True)
         info.unlink(missing_ok=True)
@@ -398,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Invalid delete")
         path = destination(self.folder, name)
         if inspect_file(path)["hash"] != expected:
-            self.send_error(412)
+            self.safe_send_error(412)
             return
         import time
         target = DELETED / time.strftime("%Y-%m-%d") / self.folder.name / name
@@ -448,12 +462,12 @@ class Handler(BaseHTTPRequestHandler):
                 except FileNotFoundError:
                     current = "missing"
                 if current != expected:
-                    self.send_error(412)
+                    self.safe_send_error(412)
                     return
                 try:
                     self.publish(stage, path, expected)
                 except FileExistsError:
-                    self.send_error(412)
+                    self.safe_send_error(412)
                     return
                 self.body(200, b"{}", "application/json")
             finally:
@@ -482,6 +496,7 @@ def report_status(server, message):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 64
 
     def verify_request(self, request, client_address):
         # Listens on every network connection, but only answers devices on a private home network.
@@ -491,7 +506,12 @@ class Server(ThreadingHTTPServer):
             return False
 
     def finish_request(self, request, client_address):
-        request.settimeout(30)
+        try:
+            request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            request.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        except OSError:
+            pass
+        request.settimeout(60)
         try:
             wrapped = self.tls.wrap_socket(request, server_side=True)
         except BaseException:

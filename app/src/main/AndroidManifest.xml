@@ -9,6 +9,7 @@
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+ <uses-permission android:name="android.permission.WAKE_LOCK" />
  <!-- Messages & apps backup (replaces SMS Import/Export and App List Backup) -->
  <uses-feature android:name="android.hardware.telephony" android:required="false" />
  <uses-permission android:name="android.permission.READ_SMS" />

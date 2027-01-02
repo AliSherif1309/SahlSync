@@ -17,6 +17,7 @@ final class Tr {
   {"OneDrive folder changed to ","تم تغيير مجلد OneDrive إلى "},{"Google Drive folder changed to ","تم تغيير مجلد Google Drive إلى "},
   {"Change Google Drive folder (","تغيير مجلد Google Drive ("},{"Connected: ","متصل: "},
   {"Disconnect ","فصل "},{"Open this release in a browser: ","افتح هذا الإصدار في المتصفح: "},
+  {"Deleting on PC…","جارٍ الحذف على الكمبيوتر…"},{"Deleting on phone…","جارٍ الحذف على الهاتف…"},
  };
  static{
   String[] pairs={
