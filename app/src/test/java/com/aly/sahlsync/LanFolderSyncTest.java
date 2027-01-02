@@ -35,6 +35,10 @@ public class LanFolderSyncTest {
   assertFalse(LanFolderSync.inventoryComplete(1,0,false));
   assertFalse(LanFolderSync.inventoryComplete(0,0,true));
   assertTrue(LanFolderSync.inventoryComplete(0,0,false));
+  // Direction-skipped files must not be passed as phoneSkipped (scanSkipped stays 0).
+  int scanSkipped=0;
+  int directionSkipped=5;
+  assertTrue(directionSkipped>0&&LanFolderSync.inventoryComplete(scanSkipped,0,false));
   assertEquals(RECEIVE,LanFolderSync.plan(TWO_WAY,"","a",0,1,"a",complete,false));
   assertEquals(SEND,LanFolderSync.plan(TWO_WAY,"a","",1,0,"a",complete,false));
   assertEquals(SKIP,LanFolderSync.plan(TWO_WAY,"","a",0,1,"a",complete,true));

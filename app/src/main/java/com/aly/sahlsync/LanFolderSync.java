@@ -22,7 +22,7 @@ final class LanFolderSync {
  private final Map<String,LocalFile> phoneFiles=new TreeMap<>();
  private final Map<String,String> names=new HashMap<>();
  private final Consumer<String> progress;
- private int visited,skipped,deleted;
+ private int visited,skipped,scanSkipped,deleted;
  boolean complete;
  /** Live position for the progress bar: files done / files to check. */
  static volatile int done,todo;
@@ -110,7 +110,7 @@ final class LanFolderSync {
     remoteFiles.put(path,entry);
     paths.add(path);
    }
-   boolean inventoryComplete=inventoryComplete(skipped,remoteSkipped,inventory.optBoolean("incomplete",true));
+   boolean inventoryComplete=inventoryComplete(scanSkipped,remoteSkipped,inventory.optBoolean("incomplete",true));
    skipped+=remoteSkipped;
    if(!inventoryComplete)progress.accept("Folder scan incomplete. Deletions are paused for this sync.");
    if(paths.size()>MAX_ITEMS)throw new IOException("Combined folders have more than 100,000 files.");
@@ -182,7 +182,7 @@ final class LanFolderSync {
     }
     checked++;
    }
-   inventoryComplete=inventoryComplete(skipped,remoteSkipped,inventory.optBoolean("incomplete",true));
+   inventoryComplete=inventoryComplete(scanSkipped,remoteSkipped,inventory.optBoolean("incomplete",true));
    if(inventoryComplete&&syncDeletions&&!deferredDeletes.isEmpty()){
     for(String path:deferredDeletes){
      BackupCancellation.check();
@@ -295,6 +295,7 @@ final class LanFolderSync {
 
  private void skip(String path){
   skipped++;
+  scanSkipped++;
   skippedPaths.add(path.toLowerCase(Locale.ROOT));
  }
 
