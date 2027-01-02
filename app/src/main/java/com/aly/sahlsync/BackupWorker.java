@@ -14,16 +14,53 @@ import java.util.concurrent.TimeUnit;
 
 public final class BackupWorker extends Worker {
  private int uploaded,downloaded,deleted,unchanged,excluded,conflicts,filesChecked;
+ private int lastReportedUploaded=-1,lastReportedDownloaded=-1,lastReportedConflicts=-1;
  private String current="Connecting";
+ private String stage="Scanning";
  private String folderName="Sahl Sync";
  private SyncProvider provider=SyncProvider.ONEDRIVE;
+ private int foregroundNotifId;
+ private boolean foregroundActive;
+ private long lastProgressMs,lastNotifMs,lastSpeedMs,lastSpeedBytes;
+ private long bytesPerSec;
  private void progress(){progress(0,0,false);}
  private void progress(long accepted,long total,boolean resumed){
+  long now=System.currentTimeMillis();
+  boolean countChanged=uploaded!=lastReportedUploaded||downloaded!=lastReportedDownloaded||conflicts!=lastReportedConflicts;
+  if(total>0){
+   if(lastSpeedMs==0||accepted<lastSpeedBytes){lastSpeedMs=now;lastSpeedBytes=accepted;bytesPerSec=0;}
+   else if(now-lastSpeedMs>=500){
+    bytesPerSec=Math.max(0,(accepted-lastSpeedBytes)*1000L/(now-lastSpeedMs));
+    lastSpeedMs=now;lastSpeedBytes=accepted;
+   }
+  }else{
+   bytesPerSec=0;lastSpeedMs=0;lastSpeedBytes=0;
+  }
+  if(!countChanged&&now-lastProgressMs<250&&!(total>0&&accepted>=total))return;
+  lastProgressMs=now;
+  lastReportedUploaded=uploaded;lastReportedDownloaded=downloaded;lastReportedConflicts=conflicts;
+  String shortName=current.length()>500?current.substring(0,500)+"...":current;
   setProgressAsync(new Data.Builder()
-   .putString("file",current.length()>500?current.substring(0,500)+"...":current)
+   .putString("file",shortName)
+   .putString("stage",stage)
    .putInt("filesChecked",filesChecked).putInt("uploaded",uploaded).putInt("downloaded",downloaded)
    .putInt("unchanged",unchanged).putInt("conflicts",conflicts)
-   .putLong("acceptedBytes",accepted).putLong("totalBytes",total).putBoolean("resumed",resumed).build());
+   .putLong("acceptedBytes",accepted).putLong("totalBytes",total).putLong("bytesPerSec",bytesPerSec)
+   .putBoolean("resumed",resumed).build());
+  if(foregroundActive&&now-lastNotifMs>=1000){
+   lastNotifMs=now;
+   Context c=getApplicationContext();
+   int pct=total>0?(int)Math.min(100,accepted*100L/total):-1;
+   String base=shortName;
+   int slash=Math.max(base.lastIndexOf('/'),base.lastIndexOf('\\'));
+   if(slash>=0&&slash<base.length()-1)base=base.substring(slash+1);
+   String detail=base+" · "+(uploaded+downloaded)+" synced";
+   if(total>0){
+    detail=String.format(java.util.Locale.ROOT,"%.1f / %.1f MiB · %s",accepted/1048576.0,total/1048576.0,base);
+   }
+   BackupNotifications.updateRunningProgress(c,foregroundNotifId,folderName,detail,pct,
+    WorkManager.getInstance(c).createCancelPendingIntent(getId()));
+  }
  }
  public BackupWorker(@NonNull Context c,@NonNull WorkerParameters p){super(c,p);}
  static Constraints constraints(JSONObject pair){return new Constraints.Builder().setRequiredNetworkType(pair.optBoolean("unmetered",true)?NetworkType.UNMETERED:NetworkType.CONNECTED).setRequiresCharging(pair.optBoolean("charging",false)).setRequiresBatteryNotLow(true).build();}
@@ -43,6 +80,7 @@ public final class BackupWorker extends Worker {
   WorkManager wm=WorkManager.getInstance(c);
   if(periodic)wm.enqueueUniquePeriodicWork("scheduled-"+id,ExistingPeriodicWorkPolicy.UPDATE,new PeriodicWorkRequest.Builder(BackupWorker.class,24,TimeUnit.HOURS).setInputData(data).setConstraints(constraints(pair)).build());
   else synchronized(FolderChangeWork.class){
+   wm.cancelAllWorkByTag(retryTag(id));
    wm.enqueueUniqueWork("manual-"+id,ExistingWorkPolicy.KEEP,new OneTimeWorkRequest.Builder(BackupWorker.class)
     .setInputData(data).setConstraints(manualConstraints(pair)).setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).build());
   }
@@ -86,7 +124,7 @@ public final class BackupWorker extends Worker {
     if(startedGeneration<0)return Result.success();
     folderName=syncPair.name.isEmpty()?"Sahl Sync":syncPair.name;
     notifyEnabled=syncPair.notify;
-    if(!isScheduled()&&!FolderChangeWork.triggered(getInputData()))startManualForeground(c);
+    startManualForeground(c);
     BackupCancellation.check();
     CloudDrive drive=openDrive(c,syncPair);
     Uri tree=Uri.parse(syncPair.local);
@@ -155,6 +193,7 @@ public final class BackupWorker extends Worker {
  }
  private void reportFolderProgress(FolderSync sync,String path){
   current=path;
+  stage=sync.stage;
   filesChecked=sync.filesChecked;
   uploaded=sync.uploaded;
   downloaded=sync.downloaded;
@@ -203,14 +242,18 @@ public final class BackupWorker extends Worker {
  }
 
  private void startManualForeground(Context context)throws InterruptedException,ExecutionException{
-  int notificationId=0x40000000|(getId().hashCode()&0x3fffffff);
+  foregroundNotifId=0x40000000|(getId().hashCode()&0x3fffffff);
   try{
-   setForegroundAsync(BackupNotifications.running(context,notificationId,folderName)).get();
+   setForegroundAsync(BackupNotifications.running(context,foregroundNotifId,folderName)).get();
+   foregroundActive=true;
   }catch(ExecutionException error){
    // A constrained or retried job can start after the app has already gone into the background.
    // If Android declines foreground promotion, keep the scheduled work and its retry checkpoints.
-   if(!(error.getCause() instanceof IllegalStateException))throw error;
-   android.util.Log.w("SahlSync","Android declined foreground promotion for a manual backup.");
+   Throwable cause=error.getCause();
+   if(!(cause instanceof IllegalStateException)&&!(cause instanceof SecurityException))throw error;
+   android.util.Log.w("SahlSync","Android declined foreground promotion for backup.");
+  }catch(IllegalStateException|SecurityException error){
+   android.util.Log.w("SahlSync","Android declined foreground promotion for backup.");
   }
  }
 

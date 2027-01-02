@@ -97,4 +97,33 @@ public class BackgroundSafetyTest {
   assertEquals("file.txt",FolderSync.recoveryName("sahl-sync-previous-"+uuid+"-file.txt"));
   assertNull(FolderSync.recoveryName("sahl-sync-previous-user-file.txt"));
  }
+ @Test public void smallFileRehashFastPathSkipsOnlySafeUnchangedFiles(){
+  long now=1_700_000_000_000L;
+  assertFalse(FolderSync.needsSmallFileRehash(3L*1024*1024,now,now,now));
+  assertTrue(FolderSync.needsSmallFileRehash(1024,0,now,now));
+  assertTrue(FolderSync.needsSmallFileRehash(1024,now-2_000L,now,now));
+  assertFalse(FolderSync.needsSmallFileRehash(1024,now-10_000L,now,now));
+  assertTrue(FolderSync.needsSmallFileRehash(1024,now-30_000L,0,now));
+  assertFalse(FolderSync.needsSmallFileRehash(1024,now-120_000L,0,now));
+ }
+ @Test public void storeReceiptMapAndIncrementalLanStatePersistWithoutWiping()throws Exception{
+  android.content.Context context=org.robolectric.RuntimeEnvironment.getApplication();
+  Store.receipt(context,"p1","a.txt","a.txt",new VersionedBackup.Receipt("id1","t1","hash1",12,"fp1"),555L);
+  Map<String,JSONObject> map=Store.receiptMap(context,"p1");
+  assertEquals(1,map.size());
+  assertEquals("id1",map.get("a.txt").getString("id"));
+  assertTrue(map.get("a.txt").getLong("syncedAt")>0);
+  assertTrue(Store.lastPairSync(context,"p1")>0);
+
+  Map<String,Store.LanFileState> initial=new HashMap<>();
+  initial.put("keep.txt",new Store.LanFileState("lh1","10:20","h1"));
+  Store.saveLanState(context,"lan-k",initial);
+  Map<String,Store.LanFileState> delta=new HashMap<>();
+  delta.put("new.txt",new Store.LanFileState("lh2","30:40","h2"));
+  Store.upsertLanStateBatch(context,"lan-k",delta);
+  Map<String,Store.LanFileState> loaded=Store.lanState(context,"lan-k");
+  assertEquals(2,loaded.size());
+  assertEquals("lh1",loaded.get("keep.txt").lastHash);
+  assertEquals("h2",loaded.get("new.txt").hash);
+ }
 }

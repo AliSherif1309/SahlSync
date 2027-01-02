@@ -123,10 +123,10 @@ public final class LanActivity extends Activity {
   progress=SahlTheme.label(this,"",16,SahlTheme.TEXT);
   content.addView(progress);
   stop=SahlTheme.secondary(this,getString(R.string.ui_9e253470c876),()->{
-   androidx.work.WorkManager.getInstance(getApplicationContext()).cancelUniqueWork(LanWorker.MANUAL);
-   androidx.work.WorkManager.getInstance(getApplicationContext()).cancelAllWorkByTag(LanWorker.MANUAL);
-   androidx.work.WorkManager.getInstance(getApplicationContext()).cancelAllWorkByTag(LanWorker.AUTO_TAG);
-   try{for(LanPairs.Pair p:pairs.list())LanWorker.schedule(getApplicationContext(),p);}catch(Exception ignored){}   // keep future auto syncs
+   androidx.work.WorkManager wm=androidx.work.WorkManager.getInstance(getApplicationContext());
+   wm.cancelUniqueWork(LanWorker.MANUAL);
+   wm.cancelAllWorkByTag(LanWorker.MANUAL);
+   try{for(LanPairs.Pair p:pairs.list())wm.cancelAllWorkByTag(FolderChangeWork.tag(p.id,true));}catch(Exception ignored){}
    progress.setText(Tr.t(this,getString(R.string.ui_fc324642d6d7)));});
   (watched=androidx.work.WorkManager.getInstance(getApplicationContext()).getWorkInfosByTagLiveData(LanWorker.MANUAL)).observeForever(watcher=infos->{
    boolean active=false;String label=null;
@@ -167,7 +167,6 @@ public final class LanActivity extends Activity {
     +(selected.autoMinutes>=1440&&selected.autoTime>=0?String.format(Tr.locale(this)," %02d:%02d",selected.autoTime/60,selected.autoTime%60):"")+" · "+Tr.t(this,selected.deletions?"Deletions sync":"Deletions off"));
    syncAll.setVisibility(all.size()>1?android.view.View.VISIBLE:android.view.View.GONE);
    setControls(!(running||LanRunner.busy));
-   LanWorker.schedule(getApplicationContext(),selected);
    Tr.tree(this,getWindow().getDecorView());
    history.setEnabled(!running&&selected.ready());
    sync.setEnabled(!running&&selected.ready());

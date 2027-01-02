@@ -47,6 +47,7 @@ public final class LaunchSmokeTest {
    checkActivity(MainActivity.class,language);
    checkActivity(LanActivity.class,language);
    checkActivity(PhoneDataActivity.class,language);
+   checkActivity(PcMonitorActivity.class,language);
    checkActivity(SahlCore.CrashActivity.class,language);
   }
  }

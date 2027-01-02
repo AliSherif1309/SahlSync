@@ -9,6 +9,7 @@ import java.util.List;
 final class PcStatusClient {
  private static final String PREF_FOLDER = "pcStatusFolder";
  private static final String PREF_CACHE = "pcStatusCacheJson";
+ private static final String PREF_ACCOUNT = "pcStatusAccountId";
  static final String DEFAULT_FOLDER = "Work_Hub";
 
  private PcStatusClient() {}
@@ -38,8 +39,24 @@ final class PcStatusClient {
   return accounts.isEmpty() ? null : accounts.get(0);
  }
 
+ static GoogleAuth.Account selectedAccount(Context context) {
+  List<GoogleAuth.Account> accounts = GoogleAuth.accounts(context);
+  if (accounts.isEmpty()) return null;
+  String savedId = Store.prefs(context).getString(PREF_ACCOUNT, "");
+  if (savedId != null && !savedId.isEmpty()) {
+   for (GoogleAuth.Account acc : accounts) {
+    if (savedId.equals(acc.id)) return acc;
+   }
+  }
+  return accounts.get(0);
+ }
+
+ static void setSelectedAccount(Context context, String accountId) {
+  Store.prefs(context).edit().putString(PREF_ACCOUNT, accountId == null ? "" : accountId).apply();
+ }
+
  static PcStatus fetch(Context context) throws Exception {
-  GoogleAuth.Account account = firstGoogleAccount(context);
+  GoogleAuth.Account account = selectedAccount(context);
   if (account == null) throw new CloudDrive.AuthRequired("Connect Google Drive first.");
   GoogleDriveDrive drive = new GoogleDriveDrive(context, account.id, "pc_monitor", null);
   String folderId = resolveFolder(drive, folder(context), false);
@@ -62,7 +79,7 @@ final class PcStatusClient {
  }
 
  static void sendCommand(Context context, String command) throws Exception {
-  GoogleAuth.Account account = firstGoogleAccount(context);
+  GoogleAuth.Account account = selectedAccount(context);
   if (account == null) throw new CloudDrive.AuthRequired("Connect Google Drive first.");
   String payload = PcStatus.buildCommandJson(command, null);
   GoogleDriveDrive drive = new GoogleDriveDrive(context, account.id, "pc_monitor", null);

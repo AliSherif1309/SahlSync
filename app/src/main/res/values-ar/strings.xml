@@ -171,4 +171,18 @@
     <string name="union_pdf">PDF</string>
     <string name="union_files">الملفات</string>
     <string name="union_sync">المزامنة</string>
+    <string name="battery_banner_title">حافظ على استقرار المزامنة الطويلة</string>
+    <string name="battery_banner_body">قد يؤدي تحسين البطارية في أندرويد إلى إيقاف المزامنة في الخلفية وإعادة بدئها. اسمح بالعمل دون قيود لسهل للمزامنة.</string>
+    <string name="battery_banner_action">السماح بالخلفية</string>
+    <string name="sync_all_cloud">مزامنة الكل</string>
+    <string name="sync_all_none_connected">اربط الحساب السحابي لمجلداتك أولًا.</string>
+    <string name="sync_all_started">بدأ مزامنة %1$d من المجلدات.</string>
+    <string name="stop_backup_message">إيقاف المزامنة الجارية والمجدولة في الطابور لهذا المجلد. يمكنك إبقاء الجدول مفعّلًا أو إيقافه.</string>
+    <string name="stop_now_keep_schedule">إيقاف الآن</string>
+    <string name="stop_and_disable_schedule">إيقاف وإلغاء الجدول</string>
+    <string name="last_sync_never">لم تتم المزامنة بعد</string>
+    <string name="last_sync_just_now">آخر مزامنة الآن</string>
+    <string name="last_sync_mins">آخر مزامنة منذ %1$d دقيقة</string>
+    <string name="last_sync_at">آخر مزامنة %1$s</string>
+    <string name="pc_monitor_account">حساب Google Drive</string>
 </resources>

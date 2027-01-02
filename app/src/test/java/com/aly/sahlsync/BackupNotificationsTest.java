@@ -155,4 +155,24 @@ public final class BackupNotificationsTest {
   assertEquals(50,BackupNotifications.progressPercent(1,2));
   assertEquals(100,BackupNotifications.progressPercent(15,10));
  }
+
+ @Test public void runningProgressNotificationSupportsDeterminateAndIndeterminateModes(){
+  PendingIntent stop=PendingIntent.getBroadcast(context,101,new Intent("stop-cloud"),PendingIntent.FLAG_IMMUTABLE);
+  Notification det=BackupNotifications.buildRunningProgressNotification(context,"Docs","report.pdf",64,stop);
+  assertEquals(BackupNotifications.RUNNING,det.getChannelId());
+  assertEquals(1,det.actions.length);
+  assertEquals("Stop",det.actions[0].title.toString());
+  View detExpanded=inflateExpanded(det);
+  ProgressBar detBar=detExpanded.findViewById(R.id.sahl_notif_progress);
+  assertFalse(detBar.isIndeterminate());
+  assertEquals(64,detBar.getProgress());
+  assertEquals("64%",((TextView)detExpanded.findViewById(R.id.sahl_notif_progress_percent)).getText().toString());
+  assertEquals(BackupNotifications.PILL_TEXT_GOLD,((TextView)detExpanded.findViewById(R.id.sahl_notif_pill)).getCurrentTextColor());
+
+  Notification ind=BackupNotifications.buildRunningProgressNotification(context,"Docs","Scanning",-1,stop);
+  View indExpanded=inflateExpanded(ind);
+  ProgressBar indBar=indExpanded.findViewById(R.id.sahl_notif_progress);
+  assertTrue(indBar.isIndeterminate());
+  assertEquals(View.GONE,indExpanded.findViewById(R.id.sahl_notif_progress_percent).getVisibility());
+ }
 }

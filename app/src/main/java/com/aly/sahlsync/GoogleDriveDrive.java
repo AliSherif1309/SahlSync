@@ -66,6 +66,32 @@ final class GoogleDriveDrive implements CloudDrive {
   VersionCheck(String itemId,String version){this.itemId=itemId;this.version=version;}
  }
 
+ private static final long RESUMABLE_THRESHOLD=5L*1024*1024; // 5 MiB
+
+ static boolean isRateLimit403(String errorBody){
+  if(errorBody==null||errorBody.isEmpty())return false;
+  return errorBody.contains("userRateLimitExceeded")
+   ||errorBody.contains("rateLimitExceeded")
+   ||errorBody.contains("sharingRateLimitExceeded")
+   ||errorBody.contains("backendError");
+ }
+
+ private static HttpError httpError(HttpURLConnection c,int status){
+  String retryAfter=c.getHeaderField("Retry-After");
+  if(status==403&&isRateLimit403(readErrorBody(c)))return new HttpError("Google Drive",429,retryAfter);
+  return new HttpError("Google Drive",status,retryAfter);
+ }
+
+ private static String readErrorBody(HttpURLConnection c){
+  InputStream err=c.getErrorStream();
+  if(err==null)return "";
+  try(InputStream in=err;ByteArrayOutputStream out=new ByteArrayOutputStream()){
+   byte[] buf=new byte[1024];int n;
+   while(out.size()<4096&&(n=in.read(buf,0,Math.min(buf.length,4096-out.size())))!=-1)out.write(buf,0,n);
+   return out.toString(StandardCharsets.UTF_8.name());
+  }catch(IOException ignored){return "";}
+ }
+
  private String checkVersion(String token,VersionCheck expected)throws Exception{
   BackupCancellation.check();
   String url=API+"/files/"+Uri.encode(expected.itemId)+"?fields=version,trashed&supportsAllDrives=true";
@@ -75,7 +101,7 @@ final class GoogleDriveDrive implements CloudDrive {
    c.setRequestProperty("Authorization","Bearer "+token);
    int status=c.getResponseCode();
    if(status==404||status==410)throw new HttpError("Google Drive file changed during sync",412);
-   if(status!=200)throw new HttpError("Google Drive",status);
+   if(status!=200)throw httpError(c,status);
    JSONObject metadata=readJson(c);
    requireVersion(expected.version,metadata.optString("version"),metadata.optBoolean("trashed"));
    return c.getHeaderField("ETag");
@@ -100,14 +126,14 @@ final class GoogleDriveDrive implements CloudDrive {
  }
 
  RemoteItem rootFolder()throws Exception{
-  return authorized(token->toRemoteItem(sendJson("GET",API+"/files/root?fields="+Uri.encode(FIELDS)+"&supportsAllDrives=true",null,token)));
+  return BackupRetry.executeWithRetry(3,()->authorized(token->toRemoteItem(sendJson("GET",API+"/files/root?fields="+Uri.encode(FIELDS)+"&supportsAllDrives=true",null,token))));
  }
 
  @Override public RemoteItem item(String parentId,String name)throws Exception{
   BackupRules.validateName(name);
   String q="'"+escapeQuery(parentId)+"' in parents and name = '"+escapeQuery(name)+"' and trashed = false";
   String url=API+"/files?q="+Uri.encode(q)+"&fields="+Uri.encode("files("+FIELDS+")")+"&pageSize=2&supportsAllDrives=true&includeItemsFromAllDrives=true";
-  JSONObject res=authorized(token->sendJson("GET",url,null,token));
+  JSONObject res=BackupRetry.executeWithRetry(3,()->authorized(token->sendJson("GET",url,null,token)));
   JSONArray files=res.optJSONArray("files");
   if(files==null||files.length()==0)return null;
   if(files.length()>1)throw new IOException("Multiple Google Drive items share the name "+name);
@@ -123,10 +149,10 @@ final class GoogleDriveDrive implements CloudDrive {
    if(++pages>500)throw new IOException("Too many items in folder");
    StringBuilder url=new StringBuilder(API).append("/files?q=").append(Uri.encode(q))
     .append("&fields=").append(Uri.encode("nextPageToken,incompleteSearch,files("+FIELDS+")"))
-    .append("&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true");
+    .append("&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true");
    if(pageToken!=null)url.append("&pageToken=").append(Uri.encode(pageToken));
    String finalUrl=url.toString();
-   JSONObject page=authorized(token->sendJson("GET",finalUrl,null,token));
+   JSONObject page=BackupRetry.executeWithRetry(3,()->authorized(token->sendJson("GET",finalUrl,null,token)));
    if(page.optBoolean("incompleteSearch"))throw new IOException("Google Drive returned an incomplete folder listing");
    JSONArray files=page.optJSONArray("files");
    if(files!=null)for(int i=0;i<files.length();i++)result.add(toRemoteItem(files.getJSONObject(i)));
@@ -152,13 +178,15 @@ final class GoogleDriveDrive implements CloudDrive {
  }
 
  @Override public String contentHash(String itemId)throws Exception{
-  return authorized(token->streamContent(itemId,token,null));
+  return BackupRetry.executeWithRetry(3,()->authorized(token->streamContent(itemId,token,null)));
  }
 
  @Override public String download(String itemId,File destination)throws Exception{
-  try(OutputStream out=new FileOutputStream(destination)){
-   return authorized(token->streamContent(itemId,token,out));
-  }
+  return BackupRetry.executeWithRetry(3,()->{
+   try(OutputStream out=new FileOutputStream(destination)){
+    return authorized(token->streamContent(itemId,token,out));
+   }
+  });
  }
 
  private String streamContent(String itemId,String token,OutputStream out)throws Exception{
@@ -169,7 +197,7 @@ final class GoogleDriveDrive implements CloudDrive {
    c.setInstanceFollowRedirects(false);c.setConnectTimeout(30000);c.setReadTimeout(60000);
    c.setRequestMethod("GET");c.setRequestProperty("Authorization","Bearer "+token);
    int status=c.getResponseCode();
-   if(status<200||status>=300)throw new HttpError("Google Drive",status);
+   if(status<200||status>=300)throw httpError(c,status);
    BackupRules.requireFileSize(c.getContentLengthLong());
    try(InputStream in=c.getInputStream()){return BackupRules.hash(in,out);}
   }finally{c.disconnect();}
@@ -177,14 +205,25 @@ final class GoogleDriveDrive implements CloudDrive {
 
  @Override public RemoteItem upload(String parentId,String name,File source,String sha256)throws Exception{
   BackupRules.requireFileSize(source.length());
-  if(sha256!=null&&source.length()>10L*1024*1024){
+  if(source.length()<=RESUMABLE_THRESHOLD){
+   JSONObject meta=new JSONObject().put("name",name).put("parents",new JSONArray().put(parentId));
+   for(int attempt=0;;attempt++){
+    try{
+     return authorized(token->uploadMultipart(meta,source,token));
+    }catch(HttpError e){
+     if(e.status!=429||attempt>=3)throw e;
+     BackupRetry.sleepCancellable(BackupRetry.retryDelayMillis(e,attempt));
+    }
+   }
+  }
+  if(sha256!=null){
    RemoteItem resumed=resumeUpload(parentId,name,source,sha256);
    if(resumed!=null)return resumed;
   }
   JSONObject meta=new JSONObject().put("name",name).put("parents",new JSONArray().put(parentId));
   String initUrl=UPLOAD_API+"/files?uploadType=resumable&fields="+Uri.encode(FIELDS)+"&supportsAllDrives=true";
   String sessionUri=authorized(token->startResumable("POST",initUrl,meta,source.length(),token,null));
-  String key=sha256!=null&&source.length()>10L*1024*1024?checkpointKey(parentId,name):null;
+  String key=sha256!=null?checkpointKey(parentId,name):null;
   if(key!=null){
    JSONObject cp=new JSONObject().put("identity",identity(parentId,name,sha256)).put("url",sessionUri);
    checkpoints().edit().putString(key,cp.toString()).commit();
@@ -192,12 +231,60 @@ final class GoogleDriveDrive implements CloudDrive {
   return sendResumable(sessionUri,source,0,false,key,null);
  }
 
+ private RemoteItem uploadMultipart(JSONObject meta,File source,String token)throws Exception{
+  BackupCancellation.check();
+  String boundary="sahl-"+UUID.randomUUID().toString();
+  byte[] head=("--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+   +meta.toString()+"\r\n--"+boundary+"\r\nContent-Type: application/octet-stream\r\n\r\n")
+   .getBytes(StandardCharsets.UTF_8);
+  byte[] tail=("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8);
+  long totalLength=head.length+source.length()+tail.length;
+  String url=UPLOAD_API+"/files?uploadType=multipart&fields="+Uri.encode(FIELDS)+"&supportsAllDrives=true";
+  HttpURLConnection c=(HttpURLConnection)URI.create(url).toURL().openConnection();
+  try{
+   c.setInstanceFollowRedirects(false);c.setConnectTimeout(30000);c.setReadTimeout(120000);
+   c.setRequestMethod("POST");
+   c.setRequestProperty("Authorization","Bearer "+token);
+   c.setRequestProperty("Content-Type","multipart/related; boundary="+boundary);
+   c.setDoOutput(true);
+   c.setFixedLengthStreamingMode(totalLength);
+   try(OutputStream out=c.getOutputStream();InputStream in=new FileInputStream(source)){
+    out.write(head);
+    byte[] buf=new byte[65536];int n;
+    while((n=in.read(buf))!=-1){BackupCancellation.check();out.write(buf,0,n);}
+    out.write(tail);
+   }
+   int status=c.getResponseCode();
+   if(status<200||status>=300)throw httpError(c,status);
+   return toRemoteItem(readJson(c));
+  }finally{c.disconnect();}
+ }
+
  @Override public RemoteItem update(RemoteItem expected,File source)throws Exception{
   BackupRules.requireFileSize(source.length());
-  String initUrl=UPLOAD_API+"/files/"+Uri.encode(expected.id)+"?uploadType=resumable&fields="+Uri.encode(FIELDS)+"&supportsAllDrives=true";
   VersionCheck version=new VersionCheck(expected.id,expected.versionTag);
+  String key=pairId!=null&&source.length()>RESUMABLE_THRESHOLD?pairId+":update:"+expected.id:null;
+  String updateIdentity=expected.id+"\n"+expected.versionTag+"\n"+source.length();
+  if(key!=null){
+   JSONObject cp=new JSONObject(checkpoints().getString(key,"{}"));
+   String savedUrl=cp.optString("url");
+   if(updateIdentity.equals(cp.optString("identity"))&&!savedUrl.isEmpty()){
+    SessionStatus st=uploadStatus(savedUrl,source.length());
+    if(st.completed!=null)return completed(st.completed,source.length(),true,key);
+    if(st.offset>=0){
+     Store.history(context,pairId,"Google Drive update checkpoint: "+st.offset+" of "+source.length()+" bytes already accepted.");
+     return sendResumable(savedUrl,source,st.offset,st.offset>0,key,version);
+    }
+    checkpoints().edit().remove(key).apply();
+   }
+  }
+  String initUrl=UPLOAD_API+"/files/"+Uri.encode(expected.id)+"?uploadType=resumable&fields="+Uri.encode(FIELDS)+"&supportsAllDrives=true";
   String sessionUri=authorized(token->startResumable("PATCH",initUrl,new JSONObject(),source.length(),token,checkVersion(token,version)));
-  return sendResumable(sessionUri,source,0,false,null,version);
+  if(key!=null){
+   JSONObject cp=new JSONObject().put("identity",updateIdentity).put("url",sessionUri);
+   checkpoints().edit().putString(key,cp.toString()).commit();
+  }
+  return sendResumable(sessionUri,source,0,false,key,version);
  }
 
  @Override public boolean hasUploadCheckpoint(String parentId,String name,String sha256){
@@ -209,7 +296,7 @@ final class GoogleDriveDrive implements CloudDrive {
  }
 
  @Override public RemoteItem resumeUpload(String parentId,String name,File source,String sha256)throws Exception{
-  if(pairId==null||sha256==null||source.length()<=10L*1024*1024)return null;
+  if(pairId==null||sha256==null||source.length()<=RESUMABLE_THRESHOLD)return null;
   String key=checkpointKey(parentId,name);
   JSONObject cp=new JSONObject(checkpoints().getString(key,"{}"));
   if(!identity(parentId,name,sha256).equals(cp.optString("identity")))return null;
@@ -262,7 +349,7 @@ final class GoogleDriveDrive implements CloudDrive {
     if(status==200||status==201)return new SessionStatus(length,readJson(c));
     if(status==308)return new SessionStatus(confirmedOffset(c.getHeaderField("Range"),length),null);
     if(status==404||status==410)return new SessionStatus(-1,null);
-    throw new HttpError("Google Drive",status);
+    throw httpError(c,status);
    }finally{c.disconnect();}
   }catch(HttpError e){throw e;}
    catch(IOException e){throw new ConnectionInterrupted("Upload status unavailable",e);}
@@ -296,7 +383,7 @@ final class GoogleDriveDrive implements CloudDrive {
    c.setDoOutput(true);c.setFixedLengthStreamingMode(bytes.length);
    try(OutputStream out=c.getOutputStream()){out.write(bytes);}
    int status=c.getResponseCode();
-   if(status<200||status>=300)throw new HttpError("Google Drive",status);
+   if(status<200||status>=300)throw httpError(c,status);
    String location=c.getHeaderField("Location");
    if(location==null||location.isEmpty())throw new IOException("Google Drive did not return an upload session URL");
    return location;
@@ -307,6 +394,7 @@ final class GoogleDriveDrive implements CloudDrive {
   long length=file.length();
   if(progress!=null)progress.onProgress(offset,length,resumed);
   int stalls=0;
+  int chunkRetries=0;
   try(RandomAccessFile input=new RandomAccessFile(file,"r")){
    byte[] buffer=new byte[CHUNK];
    do{
@@ -316,25 +404,46 @@ final class GoogleDriveDrive implements CloudDrive {
     input.readFully(buffer,0,count);
     String etag=expected!=null&&offset+count==length?authorized(token->checkVersion(token,expected)):null;
     String range;
-    HttpURLConnection c=openSessionConnection(sessionUri,"PUT");
     try{
-     c.setRequestProperty("Content-Type","application/octet-stream");
-     if(length>0)c.setRequestProperty("Content-Range","bytes "+offset+"-"+(offset+count-1)+"/"+length);
-     if(etag!=null)c.setRequestProperty("If-Match",etag);
-     c.setDoOutput(true);c.setFixedLengthStreamingMode(count);
-     try(OutputStream out=c.getOutputStream()){
-      for(int pos=0;pos<count;pos+=65536){
-       BackupCancellation.check();
-       out.write(buffer,pos,Math.min(65536,count-pos));
+     HttpURLConnection c=openSessionConnection(sessionUri,"PUT");
+     try{
+      c.setRequestProperty("Content-Type","application/octet-stream");
+      if(length>0)c.setRequestProperty("Content-Range","bytes "+offset+"-"+(offset+count-1)+"/"+length);
+      if(etag!=null)c.setRequestProperty("If-Match",etag);
+      c.setDoOutput(true);c.setFixedLengthStreamingMode(count);
+      try(OutputStream out=c.getOutputStream()){
+       for(int pos=0;pos<count;pos+=65536){
+        BackupCancellation.check();
+        out.write(buffer,pos,Math.min(65536,count-pos));
+       }
       }
+      int status=c.getResponseCode();
+      if(status==200||status==201)return completed(readJson(c),length,resumed,key);
+      if(status!=308||length==0){
+       if((status==404||status==410||status==412)&&key!=null)checkpoints().edit().remove(key).apply();
+       throw httpError(c,status);
+      }
+      range=c.getHeaderField("Range");
+      chunkRetries=0;
+     }catch(HttpError e){throw e;}
+      catch(IOException e){throw new ConnectionInterrupted("Upload connection interrupted",e);}
+      finally{c.disconnect();}
+    }catch(Exception chunkError){
+     BackupCancellation.check();
+     if(chunkRetries>=3||!BackupRetry.isRetryable(chunkError))throw chunkError;
+     long delay=BackupRetry.retryDelayMillis(chunkError,chunkRetries);
+     chunkRetries++;
+     BackupRetry.sleepCancellable(delay);
+     SessionStatus probed=uploadStatus(sessionUri,length);
+     if(probed.completed!=null)return completed(probed.completed,length,true,key);
+     if(probed.offset<0){
+      if(key!=null)checkpoints().edit().remove(key).apply();
+      throw new ConnectionInterrupted("Google Drive upload session expired",null);
      }
-     int status=c.getResponseCode();
-     if(status==200||status==201)return completed(readJson(c),length,resumed,key);
-     if(status!=308||length==0)throw new HttpError("Google Drive",status);
-     range=c.getHeaderField("Range");
-    }catch(HttpError e){throw e;}
-     catch(IOException e){throw new ConnectionInterrupted("Upload connection interrupted",e);}
-     finally{c.disconnect();}
+     offset=probed.offset;
+     if(progress!=null)progress.onProgress(offset,length,true);
+     continue;
+    }
     SessionStatus status=recoverChunkStatus(range,length,()->uploadStatus(sessionUri,length));
     if(status.completed!=null)return completed(status.completed,length,resumed,key);
     if(status.offset<0){
@@ -385,7 +494,7 @@ final class GoogleDriveDrive implements CloudDrive {
     try(OutputStream out=c.getOutputStream()){out.write(data);}
    }
    int status=c.getResponseCode();
-   if(status<200||status>=300)throw new HttpError("Google Drive",status);
+   if(status<200||status>=300)throw httpError(c,status);
    return readJson(c);
   }finally{c.disconnect();}
  }
