@@ -22,6 +22,12 @@ public class BackupRulesTest {
   assertTrue(BackupRules.excluded("private/file.pdf","private/*"));
   assertFalse(BackupRules.excluded("aXpdf","a.pdf"));
   assertFalse(BackupRules.excluded("report.pdf","*.tmp"));
+  BackupRules.ExclusionMatcher compiled=BackupRules.compileExclusions("*.tmp\nprivate/*\n\na.pdf");
+  assertTrue(compiled.matches("cache/temp.tmp"));
+  assertTrue(compiled.matches("private/file.pdf"));
+  assertFalse(compiled.matches("aXpdf"));
+  assertTrue(compiled.matches("a.pdf"));
+  assertFalse(compiled.matches("report.pdf"));
  }
  @Test public void stagesExactBytesAndHash()throws Exception{
   ByteArrayOutputStream out=new ByteArrayOutputStream();

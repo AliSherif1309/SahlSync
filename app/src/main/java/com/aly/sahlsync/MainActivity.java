@@ -352,6 +352,24 @@ public final class MainActivity extends Activity {
   tabPages[0]=makeTabPage(syncsCol);
   pager.addView(tabPages[0]);
 
+  batteryBanner=new LinearLayout(this);
+  batteryBanner.setOrientation(LinearLayout.VERTICAL);
+  GradientDrawable warnBg=SahlTheme.rounded(this,android.graphics.Color.parseColor("#2A2210"));
+  warnBg.setStroke(SahlTheme.dp(this,1),android.graphics.Color.parseColor("#B48828"));
+  batteryBanner.setBackground(warnBg);
+  int bp=SahlTheme.dp(this,14);batteryBanner.setPadding(bp,bp,bp,bp);
+  LinearLayout.LayoutParams bannerLp=new LinearLayout.LayoutParams(-1,-2);bannerLp.bottomMargin=SahlTheme.dp(this,12);
+  batteryBanner.addView(SahlTheme.label(this,getString(R.string.battery_banner_title),15,SahlTheme.GOLD));
+  batteryBanner.addView(SahlTheme.label(this,getString(R.string.battery_banner_body),13,SahlTheme.MUTED));
+  LinearLayout bannerActions=new LinearLayout(this);bannerActions.setOrientation(LinearLayout.HORIZONTAL);
+  Button allowBg=SahlTheme.compactButton(this,getString(R.string.battery_banner_action),this::openBackgroundPermission);
+  Button dismissBg=SahlTheme.compactSecondary(this,getString(R.string.ui_56e2f5d3634e),()->{batteryBannerDismissed=true;updateBatteryBanner();});
+  LinearLayout.LayoutParams allowLp=new LinearLayout.LayoutParams(0,-2,1.3f);allowLp.setMarginEnd(SahlTheme.dp(this,6));
+  LinearLayout.LayoutParams disLp=new LinearLayout.LayoutParams(0,-2,0.8f);disLp.setMarginStart(SahlTheme.dp(this,6));
+  bannerActions.addView(allowBg,allowLp);bannerActions.addView(dismissBg,disLp);
+  batteryBanner.addView(bannerActions);
+  syncsCol.addView(batteryBanner,bannerLp);
+
   LinearLayout pcCard=SahlTheme.card(this);
   GradientDrawable pcBg=SahlTheme.rounded(this,SahlTheme.PANEL);
   pcBg.setStroke(SahlTheme.dp(this,1),android.graphics.Color.parseColor("#3B5546"));
@@ -376,10 +394,17 @@ public final class MainActivity extends Activity {
 
   LinearLayout pairsCard=card(syncsCol,"Folder backups");
   pairsCard.addView(SahlTheme.label(this,getString(R.string.ui_1d9782080da6),14,SahlTheme.MUTED));
-  pairsCard.addView(SahlTheme.button(this,getString(R.string.ui_2f947e5ef4ca),()->{
+  LinearLayout pairsTopActions=new LinearLayout(this);pairsTopActions.setOrientation(LinearLayout.HORIZONTAL);
+  Button addFolderBtn=SahlTheme.button(this,getString(R.string.ui_2f947e5ef4ca),()->{
    if(allCloudAccounts().isEmpty()){message(getString(R.string.ui_633f5700a37b));selectTab(1);return;}
    pickPhoneFolder(42,null);
-  }));
+  });
+  syncAllCloudBtn=SahlTheme.secondary(this,getString(R.string.sync_all_cloud),this::syncAllCloudPairs);
+  syncAllCloudBtn.setVisibility(View.GONE);
+  LinearLayout.LayoutParams addLp=new LinearLayout.LayoutParams(0,-2,1.2f);addLp.setMarginEnd(SahlTheme.dp(this,6));
+  LinearLayout.LayoutParams allLp=new LinearLayout.LayoutParams(0,-2,1f);allLp.setMarginStart(SahlTheme.dp(this,6));
+  pairsTopActions.addView(addFolderBtn,addLp);pairsTopActions.addView(syncAllCloudBtn,allLp);
+  pairsCard.addView(pairsTopActions);
   EditText search=new EditText(this);
   search.setSingleLine(true);
   search.setHint(Tr.t(this,getString(R.string.ui_857084b99c2d)));
@@ -504,6 +529,45 @@ public final class MainActivity extends Activity {
 
  private final Map<View,String> searchablePairs=new LinkedHashMap<>();
  private TextView emptySearchLabel;
+ private LinearLayout batteryBanner;
+ private boolean batteryBannerDismissed;
+ private Button syncAllCloudBtn;
+
+ private void updateBatteryBanner(){
+  if(batteryBanner==null)return;
+  boolean hasAnyPair=false;
+  try{
+   if(Store.pairs(this).length()>0)hasAnyPair=true;
+   else{
+    for(LanPairs.Pair p:new LanPairs(getSharedPreferences("lan-sync",MODE_PRIVATE)).list())if(p.ready()){hasAnyPair=true;break;}
+   }
+  }catch(Exception ignored){}
+  batteryBanner.setVisibility(!batteryBannerDismissed&&!backgroundAllowed()&&hasAnyPair?View.VISIBLE:View.GONE);
+ }
+
+ private void syncAllCloudPairs(){
+  try{
+   JSONArray all=Store.pairs(this);
+   int started=0;
+   for(int i=0;i<all.length();i++){
+    JSONObject pair=all.getJSONObject(i);
+    if(!pair.optBoolean("enabled",true)||!pairAccountConnected(pair))continue;
+    BackupWorker.enqueue(this,pair,false);
+    started++;
+   }
+   if(started==0)message(getString(R.string.sync_all_none_connected));
+   else Toast.makeText(this,getString(R.string.sync_all_started,started),Toast.LENGTH_SHORT).show();
+  }catch(Exception e){message(getString(R.string.ui_30ff1dd64a34));}
+ }
+
+ private String formatLastSync(long ts){
+  if(ts<=0)return getString(R.string.last_sync_never);
+  long diffMs=Math.max(0,System.currentTimeMillis()-ts);
+  long mins=diffMs/60_000L;
+  if(mins<1)return getString(R.string.last_sync_just_now);
+  if(mins<60)return getString(R.string.last_sync_mins,mins);
+  return getString(R.string.last_sync_at,java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT,Tr.locale(this)).format(new Date(ts)));
+ }
 
  private void refreshPairs(EditText searchView){
   if(pairsList==null)return;
@@ -513,6 +577,10 @@ public final class MainActivity extends Activity {
   pairsList.removeAllViews();
   try{
    JSONArray all=Store.pairs(this);
+   int enabledCount=0;
+   for(int i=0;i<all.length();i++)if(all.getJSONObject(i).optBoolean("enabled",true))enabledCount++;
+   if(syncAllCloudBtn!=null)syncAllCloudBtn.setVisibility(enabledCount>=2?View.VISIBLE:View.GONE);
+   updateBatteryBanner();
    if(searchView!=null)searchView.setVisibility(all.length()>1?View.VISIBLE:View.GONE);
    if(all.length()==0){
     pairsList.addView(SahlTheme.label(this,getString(R.string.ui_a0f1b4470333),15,SahlTheme.MUTED));
@@ -538,11 +606,17 @@ public final class MainActivity extends Activity {
     TextView titleView=SahlTheme.label(this,title,17,SahlTheme.TEXT);
     titleView.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1f));
     topRow.addView(titleView);
+    TextView statusPill=SahlTheme.badge(this,Tr.t(this,"Ready"),android.graphics.Color.parseColor("#1E332C"),SahlTheme.MUTED);
+    LinearLayout.LayoutParams pillLp=new LinearLayout.LayoutParams(-2,-2);pillLp.setMarginEnd(SahlTheme.dp(this,6));
+    topRow.addView(statusPill,pillLp);
     int badgeBg=provider==SyncProvider.GOOGLE_DRIVE?android.graphics.Color.parseColor("#2A3D1F"):android.graphics.Color.parseColor("#1E3A4A");
     topRow.addView(SahlTheme.badge(this,provider.displayName,badgeBg,SahlTheme.TEXT));
     entry.addView(topRow);
 
     entry.addView(SahlTheme.label(this,directionLabel(pair)+" / "+pair.optString("remoteName")+"\n"+(pair.optBoolean("unmetered")?"Unmetered network":"Any network")+(pair.optBoolean("charging")?" / Charging":"")+(pair.optBoolean("daily")||pair.optInt("scheduleMode")!=0?" / Scheduled":" / Manual"),13,SahlTheme.MUTED));
+    long lastTs=Store.lastPairSync(this,id);
+    TextView lastSyncLabel=SahlTheme.label(this,formatLastSync(lastTs),12,SahlTheme.MUTED);
+    entry.addView(lastSyncLabel);
     TextView owner=SahlTheme.label(this,"",13,SahlTheme.MUTED);
     entry.addView(owner);
     ownerLabels.put(owner,pair);
@@ -559,6 +633,7 @@ public final class MainActivity extends Activity {
     syncLp.rightMargin=SahlTheme.dp(this,6);
     syncNow.setLayoutParams(syncLp);
     Button stopBtn=SahlTheme.compactSecondary(this,getString(R.string.ui_9e253470c876),()->cancelBackup(pair));
+    stopBtn.setEnabled(false);stopBtn.setAlpha(0.45f);
     LinearLayout.LayoutParams stopLp=new LinearLayout.LayoutParams(0,-2,1f);
     stopBtn.setLayoutParams(stopLp);
     quickRow.addView(syncNow);quickRow.addView(stopBtn);
@@ -578,9 +653,8 @@ public final class MainActivity extends Activity {
     entry.addView(toggle);
     entry.addView(actions);
 
-    watchWork("manual-"+pair.optString("id"),manual,progressBar,false,false);
     String generation=pair.optString("scheduleGeneration");
-    watchWork(generation.isEmpty()?"scheduled-"+id:generation,scheduled,null,true,!generation.isEmpty());
+    watchPairWork(id,generation,manual,scheduled,progressBar,statusPill,stopBtn,lastSyncLabel);
     actions.addView(SahlTheme.compactSecondary(this,getString(R.string.ui_c7f73bb54d92),()->editPair(pair)));
     actions.addView(SahlTheme.compactSecondary(this,getString(R.string.ui_81c0d915fa6d),()->showFolderHistory(pair)));
     actions.addView(SahlTheme.compactSecondary(this,getString(R.string.ui_91f86581f16b),()->showVersionFiles(pair)));
@@ -672,67 +746,165 @@ public final class MainActivity extends Activity {
   settingsStatus.setText(Tr.t(this,getString(R.string.ui_89b86ab0e66f))+": "+langLabel+"  ·  "+Tr.t(this,getString(R.string.ui_c9c6300e3f3f))+": "+bg);
  }
 
- private void watchWork(String name,TextView label,ProgressBar bar,boolean periodic,boolean timed){
-  androidx.lifecycle.LiveData<List<WorkInfo>> live=timed?WorkManager.getInstance(this).getWorkInfosByTagLiveData(name)
-   :WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData(name);
-  androidx.lifecycle.Observer<List<WorkInfo>> observer=rows->{
+ private void watchPairWork(String id,String generation,TextView manual,TextView scheduled,
+   ProgressBar bar,TextView statusPill,Button stopBtn,TextView lastSyncLabel){
+  WorkManager wm=WorkManager.getInstance(this);
+  boolean timed=!generation.isEmpty();
+  androidx.lifecycle.LiveData<List<WorkInfo>> manualLive=wm.getWorkInfosForUniqueWorkLiveData("manual-"+id);
+  androidx.lifecycle.LiveData<List<WorkInfo>> schedLive=timed?wm.getWorkInfosByTagLiveData(generation):wm.getWorkInfosForUniqueWorkLiveData("scheduled-"+id);
+  androidx.lifecycle.LiveData<List<WorkInfo>> changeLive=wm.getWorkInfosByTagLiveData(FolderChangeWork.tag(id,false));
+  androidx.lifecycle.LiveData<List<WorkInfo>> retryLive=wm.getWorkInfosByTagLiveData(BackupWorker.retryTag(id));
+
+  @SuppressWarnings("unchecked")
+  List<WorkInfo>[] buckets=new List[4];
+  Runnable render=()->{
    if(isDestroyed())return;
-   if(rows==null||rows.isEmpty()){
-    if(bar!=null)bar.setVisibility(View.GONE);
-    label.setText(periodic?"Schedule: off":"Manual: ready");
-    return;
+   List<WorkInfo> combinedActive=new ArrayList<>();
+   for(List<WorkInfo> b:buckets)if(b!=null)combinedActive.addAll(b);
+
+   WorkInfo running=null,enqueued=null,latestManual=null,latestSched=null;
+   if(buckets[0]!=null&&!buckets[0].isEmpty())latestManual=pickPrimary(buckets[0],false);
+   if(buckets[1]!=null&&!buckets[1].isEmpty())latestSched=pickPrimary(buckets[1],timed);
+   for(WorkInfo w:combinedActive){
+    if(w.getState()==WorkInfo.State.RUNNING){running=w;break;}
+    if(w.getState()==WorkInfo.State.ENQUEUED&&enqueued==null)enqueued=w;
    }
-   WorkInfo selected=rows.get(0);
-   for(WorkInfo row:rows)if(!row.getState().isFinished()){selected=row;if(row.getState()==WorkInfo.State.RUNNING)break;}
-   if(timed&&selected.getState()!=WorkInfo.State.RUNNING){
-    for(WorkInfo row:rows)if(row.getState()==WorkInfo.State.ENQUEUED
-     &&(selected.getState()!=WorkInfo.State.ENQUEUED||row.getNextScheduleTimeMillis()<selected.getNextScheduleTimeMillis()))selected=row;
+
+   boolean isBusy=running!=null||enqueued!=null;
+   stopBtn.setEnabled(isBusy);
+   stopBtn.setAlpha(isBusy?1f:0.45f);
+
+   if(running!=null){
+    applyRunningProgress(running,manual,bar);
+    statusPill.setText(Tr.t(this,"Syncing"));
+    statusPill.setBackground(SahlTheme.rounded(this,android.graphics.Color.parseColor("#33280B")));
+    statusPill.setTextColor(SahlTheme.GOLD);
+   }else{
+    bar.setVisibility(View.GONE);
+    if(latestManual==null)manual.setText(Tr.t(this,"Manual: ready"));
+    else applyFinishedOrQueued("Manual: ",latestManual,manual,false);
+    if(enqueued!=null){
+     statusPill.setText(Tr.t(this,"Queued"));
+     statusPill.setBackground(SahlTheme.rounded(this,android.graphics.Color.parseColor("#2A2411")));
+     statusPill.setTextColor(android.graphics.Color.parseColor("#F59E0B"));
+    }else if((latestManual!=null&&latestManual.getState()==WorkInfo.State.FAILED)
+     ||(latestSched!=null&&latestSched.getState()==WorkInfo.State.FAILED)){
+     statusPill.setText(Tr.t(this,"Attention"));
+     statusPill.setBackground(SahlTheme.rounded(this,android.graphics.Color.parseColor("#3B1518")));
+     statusPill.setTextColor(android.graphics.Color.parseColor("#FF9B93"));
+    }else if((latestManual!=null&&latestManual.getState()==WorkInfo.State.SUCCEEDED)
+     ||(latestSched!=null&&latestSched.getState()==WorkInfo.State.SUCCEEDED)){
+     statusPill.setText(Tr.t(this,"Synced"));
+     statusPill.setBackground(SahlTheme.rounded(this,android.graphics.Color.parseColor("#0F2E22")));
+     statusPill.setTextColor(android.graphics.Color.parseColor("#80E5C8"));
+     lastSyncLabel.setText(formatLastSync(Store.lastPairSync(this,id)));
+    }else{
+     statusPill.setText(Tr.t(this,"Ready"));
+     statusPill.setBackground(SahlTheme.rounded(this,android.graphics.Color.parseColor("#1E332C")));
+     statusPill.setTextColor(SahlTheme.MUTED);
+    }
    }
-   String prefix=timed?"Schedule: ":periodic?"Daily: ":"Manual: ";
-   if(bar!=null&&selected.getState()!=WorkInfo.State.RUNNING)bar.setVisibility(View.GONE);
-   switch(selected.getState()){
-    case RUNNING:
-     Data progress=selected.getProgress();
-     String file=Objects.toString(progress.getString("file"),"Preparing backup");
-     long total=progress.getLong("totalBytes",0);
-     String transfer="";
-     if(total>0){
-      long accepted=progress.getLong("acceptedBytes",0);
-      int pct=(int)(accepted*100/total);
-      if(bar!=null){bar.setVisibility(View.VISIBLE);bar.setIndeterminate(false);bar.setProgress(pct);}
-      String verb=progress.getBoolean("resumed",false)?"Resumed upload":"Uploading";
-      transfer=String.format(Tr.locale(this),"\n%s: %.1f / %.1f MiB (%d%%)",
-       verb,accepted/1048576.0,total/1048576.0,pct);
-     }else if(bar!=null){
-      bar.setVisibility(View.VISIBLE);bar.setIndeterminate(true);
-     }
-     int uploaded=progress.getInt("uploaded",0),downloaded=progress.getInt("downloaded",0);
-     String totals=progress.hasKeyWithValueOfType("filesChecked",Integer.class)
-      ?"Files checked so far: "+progress.getInt("filesChecked",0)+" / Synced: "+(uploaded+downloaded)+"\n":"";
-     label.setText(prefix+"Running - "+file+transfer+"\n"+totals+uploaded+" uploaded, "+downloaded
-      +" downloaded, "+progress.getInt("unchanged",0)+" unchanged, "+progress.getInt("conflicts",0)+" conflicts");
-     break;
-    case ENQUEUED: label.setText(prefix+(timed?(selected.getNextScheduleTimeMillis()>System.currentTimeMillis()
-      ?"Next: "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this)).format(new Date(selected.getNextScheduleTimeMillis()))
-      :"Due / waiting for Android and selected conditions"):periodic?"Scheduled / waiting for Android and selected conditions":"Queued / waiting for network, battery or another backup")+(selected.getRunAttemptCount()>0?" - retry pending":""));break;
-    case SUCCEEDED: label.setText(prefix+selected.getOutputData().getString("summary"));break;
-    case FAILED: label.setText(prefix+Objects.toString(selected.getOutputData().getString("summary"),
-     "Failed or conflicts - see Backup activity; tap Back up now / Retry"));break;
-    case CANCELLED: label.setText(prefix+"Cancelled / off. An accepted cloud request may still finish.");break;
-    default: label.setText(prefix+"Waiting");
-   }
+   if(latestSched==null)scheduled.setText(Tr.t(this,"Schedule: off"));
+   else applyFinishedOrQueued(timed?"Schedule: ":"Daily: ",latestSched,scheduled,timed);
   };
-  live.observeForever(observer);unwatch.add(()->live.removeObserver(observer));
+
+  List<androidx.lifecycle.LiveData<List<WorkInfo>>> sources=Arrays.asList(manualLive,schedLive,changeLive,retryLive);
+  for(int i=0;i<sources.size();i++){
+   final int idx=i;
+   androidx.lifecycle.LiveData<List<WorkInfo>> src=sources.get(idx);
+   androidx.lifecycle.Observer<List<WorkInfo>> obs=rows->{buckets[idx]=rows;render.run();};
+   src.observeForever(obs);
+   unwatch.add(()->src.removeObserver(obs));
+  }
  }
+
+ private static WorkInfo pickPrimary(List<WorkInfo> rows,boolean timed){
+  WorkInfo selected=rows.get(0);
+  for(WorkInfo row:rows)if(!row.getState().isFinished()){selected=row;if(row.getState()==WorkInfo.State.RUNNING)break;}
+  if(timed&&selected.getState()!=WorkInfo.State.RUNNING){
+   for(WorkInfo row:rows)if(row.getState()==WorkInfo.State.ENQUEUED
+    &&(selected.getState()!=WorkInfo.State.ENQUEUED||row.getNextScheduleTimeMillis()<selected.getNextScheduleTimeMillis()))selected=row;
+  }
+  return selected;
+ }
+
+ private void applyRunningProgress(WorkInfo selected,TextView label,ProgressBar bar){
+  Data progress=selected.getProgress();
+  String stage=Objects.toString(progress.getString("stage"),"");
+  String file=Objects.toString(progress.getString("file"),"Preparing backup");
+  int slash=Math.max(file.lastIndexOf('/'),file.lastIndexOf('\\'));
+  String baseName=slash>=0&&slash<file.length()-1?file.substring(slash+1):file;
+  long total=progress.getLong("totalBytes",0);
+  long speed=progress.getLong("bytesPerSec",0);
+  String transfer="";
+  if(total>0){
+   long accepted=progress.getLong("acceptedBytes",0);
+   int pct=(int)(accepted*100/total);
+   bar.setVisibility(View.VISIBLE);bar.setIndeterminate(false);bar.setProgress(pct);
+   String verb=progress.getBoolean("resumed",false)?"Resumed upload":"Uploading";
+   String speedText=speed>0?String.format(Tr.locale(this)," · %.2f MiB/s",speed/1048576.0):"";
+   transfer=String.format(Tr.locale(this),"\n%s: %.1f / %.1f MiB (%d%%)%s",
+    verb,accepted/1048576.0,total/1048576.0,pct,speedText);
+  }else{
+   bar.setVisibility(View.VISIBLE);bar.setIndeterminate(true);
+  }
+  int uploaded=progress.getInt("uploaded",0),downloaded=progress.getInt("downloaded",0);
+  String totals=progress.hasKeyWithValueOfType("filesChecked",Integer.class)
+   ?"Files checked so far: "+progress.getInt("filesChecked",0)+" / Synced: "+(uploaded+downloaded)+"\n":"";
+  String stagePrefix=stage.isEmpty()?"Running - ":stage+" - ";
+  label.setText(stagePrefix+baseName+transfer+"\n"+totals+uploaded+" uploaded, "+downloaded
+   +" downloaded, "+progress.getInt("unchanged",0)+" unchanged, "+progress.getInt("conflicts",0)+" conflicts");
+ }
+
+ private void applyFinishedOrQueued(String prefix,WorkInfo selected,TextView label,boolean timed){
+  switch(selected.getState()){
+   case RUNNING: label.setText(Tr.t(this,prefix+"Running"));break;
+   case ENQUEUED: label.setText(Tr.t(this,prefix+(timed?(selected.getNextScheduleTimeMillis()>System.currentTimeMillis()
+     ?"Next: "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.DEFAULT,Tr.locale(this)).format(new Date(selected.getNextScheduleTimeMillis()))
+     :"Due / waiting for Android and selected conditions"):"Queued / waiting for network, battery or another backup")+(selected.getRunAttemptCount()>0?" - retry pending":"")));break;
+   case SUCCEEDED: label.setText(Tr.t(this,prefix+Objects.toString(selected.getOutputData().getString("summary"),"Done")));break;
+   case FAILED: label.setText(Tr.t(this,prefix+Objects.toString(selected.getOutputData().getString("summary"),
+    "Failed or conflicts - see Backup activity; tap Back up now / Retry")));break;
+   case CANCELLED: label.setText(Tr.t(this,prefix+"Cancelled / off. An accepted cloud request may still finish."));break;
+   default: label.setText(Tr.t(this,prefix+"Waiting"));
+  }
+ }
+
  private void cancelBackup(JSONObject pair){
-  Tr.builder(this).setTitle(getString(R.string.ui_11cf2a717add)).setMessage("Stop queued and running backups for this folder and turn off its schedule. Completed files and history are kept. A request already accepted by OneDrive may finish.").setNegativeButton(getString(R.string.ui_fecf6907102b),null).setPositiveButton(getString(R.string.ui_56526a3aee01),(d,w)->{
-   try{JSONObject saved=Store.pair(this,pair.getString("id"));synchronized(BackupSchedule.class){
-    saved.put("daily",false).put("scheduleMode",0).put("scheduleGeneration","");
-    Store.update(this,saved);BackupSchedule.cancel(this,pair.optString("id"));}
-    WorkManager wm=WorkManager.getInstance(this);wm.cancelUniqueWork("manual-"+pair.optString("id"));
-    Store.history(this,pair.optString("id"),pair.optString("name")+": cancellation requested; schedule turned off. Completed uploads and history kept.");draw();loadAccount();
-   }catch(Exception e){message("Could not cancel backup. Try again.");}
-  }).show();
+  String id=pair.optString("id");
+  boolean hasSchedule=pair.optBoolean("daily")||pair.optInt("scheduleMode")!=0||!pair.optString("scheduleGeneration").isEmpty();
+  SahlTheme.DialogBuilder dialog=Tr.builder(this)
+   .setTitle(getString(R.string.ui_11cf2a717add))
+   .setMessage(getString(R.string.stop_backup_message))
+   .setNegativeButton(getString(R.string.ui_fecf6907102b),null)
+   .setPositiveButton(getString(R.string.stop_now_keep_schedule),(d,w)->{
+    try{
+     WorkManager wm=WorkManager.getInstance(this);
+     wm.cancelUniqueWork("manual-"+id);
+     wm.cancelAllWorkByTag(FolderChangeWork.tag(id,false));
+     wm.cancelAllWorkByTag(BackupWorker.retryTag(id));
+     Store.history(this,id,pair.optString("name")+": stopped manually; schedule kept.");
+     draw();loadAccount();
+    }catch(Exception e){message("Could not cancel backup. Try again.");}
+   });
+  if(hasSchedule){
+   dialog.setNeutralButton(getString(R.string.stop_and_disable_schedule),(d,w)->{
+    try{
+     JSONObject saved=Store.pair(this,id);
+     synchronized(BackupSchedule.class){
+      saved.put("daily",false).put("scheduleMode",0).put("scheduleGeneration","");
+      Store.update(this,saved);BackupSchedule.cancel(this,id);
+     }
+     WorkManager wm=WorkManager.getInstance(this);
+     wm.cancelUniqueWork("manual-"+id);
+     wm.cancelAllWorkByTag(FolderChangeWork.tag(id,false));
+     wm.cancelAllWorkByTag(BackupWorker.retryTag(id));
+     Store.history(this,id,pair.optString("name")+": cancellation requested; schedule turned off. Completed uploads and history kept.");
+     draw();loadAccount();
+    }catch(Exception e){message("Could not cancel backup. Try again.");}
+   });
+  }
+  dialog.show();
  }
  private void editPair(JSONObject original){
   try{
@@ -845,8 +1017,8 @@ public final class MainActivity extends Activity {
      runOnUiThread(()->{
       if(isDestroyed()||isFinishing())return;
       googleAccounts=GoogleAuth.accounts(MainActivity.this);
-      updateAccountStatus();
-      updateAccountButtons();
+      refreshAccountsTab();
+      refreshPcCard();
      });
     }
     @Override public void onError(String msg){
@@ -1148,8 +1320,12 @@ public final class MainActivity extends Activity {
    .setNegativeButton(getString(R.string.ui_77dfd2135f4d),null).setPositiveButton(getString(R.string.ui_e963907dac5c),(d,w)->{
     try{
      String id=pair.getString("id");
+     WorkManager wm=WorkManager.getInstance(this);
      synchronized(BackupSchedule.class){BackupSchedule.cancel(this,id);Store.remove(this,id);}
-     WorkManager.getInstance(this).cancelUniqueWork("manual-"+id);
+     wm.cancelUniqueWork("manual-"+id);
+     wm.cancelAllWorkByTag(FolderChangeWork.tag(id,false));
+     wm.cancelAllWorkByTag(BackupWorker.retryTag(id));
+     FolderChangeWork.reset(this,id,false);
      draw();loadAccount();
     }catch(Exception e){message("Could not remove the folder.");}
    }).show();

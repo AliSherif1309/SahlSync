@@ -171,4 +171,18 @@
     <string name="union_pdf">PDF</string>
     <string name="union_files">Files</string>
     <string name="union_sync">Sync</string>
+    <string name="battery_banner_title">Keep long syncs running reliably</string>
+    <string name="battery_banner_body">Android battery optimization can interrupt and restart background syncs. Allow unrestricted background use for Sahl Sync.</string>
+    <string name="battery_banner_action">Allow background</string>
+    <string name="sync_all_cloud">Sync all</string>
+    <string name="sync_all_none_connected">Connect the cloud account for your folders first.</string>
+    <string name="sync_all_started">Started syncing %1$d folders.</string>
+    <string name="stop_backup_message">Stop active and queued syncs for this folder. You can keep the schedule enabled or turn it off.</string>
+    <string name="stop_now_keep_schedule">Stop now</string>
+    <string name="stop_and_disable_schedule">Stop &amp; turn off schedule</string>
+    <string name="last_sync_never">Not synced yet</string>
+    <string name="last_sync_just_now">Last synced just now</string>
+    <string name="last_sync_mins">Last synced %1$d min ago</string>
+    <string name="last_sync_at">Last synced %1$s</string>
+    <string name="pc_monitor_account">Google Drive account</string>
 </resources>

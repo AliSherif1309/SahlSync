@@ -24,7 +24,12 @@ final class FolderSync {
  private final SyncDirection direction;
  private final BiConsumer<FolderSync,String> progress;
  int uploaded,downloaded,deleted,unchanged,excluded,conflicts,filesChecked;
+ volatile String stage="Scanning";
  private int visited;
+ private boolean rootWritable;
+ private Map<String,JSONObject> receiptCache=new HashMap<>();
+ private final BackupRules.ExclusionMatcher exclusions;
+ private final CloudBackup.Cache archiveCache=new CloudBackup.Cache();
  private final Set<String> clashes=new HashSet<>(),clashNames=new HashSet<>();
 
  FolderSync(Context context,CloudDrive drive,SyncPair pair,BiConsumer<FolderSync,String> progress){
@@ -35,6 +40,7 @@ final class FolderSync {
   pairId=pair.id;
   direction=pair.direction;
   this.progress=progress;
+  exclusions=BackupRules.compileExclusions(pair.exclude);
  }
 
  static boolean writable(ContentResolver resolver,Uri tree){
@@ -95,12 +101,22 @@ final class FolderSync {
 
  void run(Uri tree)throws Exception{
   cleanCache(context.getCacheDir(),"sync-phone-","sync-cloud-","sync-deleted-");
-  if(direction!=SyncDirection.UPLOAD&&!writable(resolver,tree))
+  rootWritable=writable(resolver,tree);
+  if(direction!=SyncDirection.UPLOAD&&!rootWritable)
    throw new IOException("Allow write access to this phone folder in backup settings");
   DocumentFile root=DocumentFile.fromTreeUri(context,tree);
   if(root==null||!root.isDirectory()||!root.canRead()||(direction!=SyncDirection.UPLOAD&&!root.canWrite()))
    throw new IOException(direction==SyncDirection.UPLOAD?"Phone folder is not readable":"Phone folder is not writable");
+  receiptCache=Store.receiptMap(context,pairId);
+  stage="Checking files";
   walk(root.getUri(),pair.remote,"",0);
+ }
+
+ static boolean needsSmallFileRehash(long size,long phoneModified,long syncedAt,long now){
+  if(size>2L*1024*1024)return false;
+  if(phoneModified<=0)return true;
+  if(syncedAt>0)return Math.abs(syncedAt-phoneModified)<5_000L;
+  return Math.abs(now-phoneModified)<60_000L;
  }
 
  private static final class Local {
@@ -120,7 +136,13 @@ final class FolderSync {
  }
 
  private Map<String,Local> localChildren(Uri parent)throws IOException{
+  return localChildren(parent,false);
+ }
+
+ private Map<String,Local> localChildren(Uri parent,boolean pruneRecovery)throws IOException{
   Map<String,Local> result=new LinkedHashMap<>();
+  List<DocumentFile> recovery=pruneRecovery?new ArrayList<>():null;
+  long now=System.currentTimeMillis();
   Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(parent,DocumentsContract.getDocumentId(parent));
   String[] columns={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_LAST_MODIFIED,Document.COLUMN_SIZE};
   try(android.database.Cursor rows=resolver.query(children,columns,null,null,null)){
@@ -129,13 +151,38 @@ final class FolderSync {
     BackupCancellation.check();
     String name=rows.getString(1);
     if(name==null)throw new IOException("Phone file name is unavailable");
-    String key=key(name);
+    String mime=rows.getString(2);
+    long modified=rows.getLong(3);
+    long size=rows.getLong(4);
     Uri uri=DocumentsContract.buildDocumentUriUsingTree(parent,rows.getString(0));
+    if(recovery!=null&&!Document.MIME_TYPE_DIR.equals(mime)&&(recoveryName(name)!=null||staleStage(name,modified,now))){
+     recovery.add(DocumentFile.fromSingleUri(context,uri));
+    }
+    String key=key(name);
     if(result.containsKey(key)){clashes.add(uri.toString());clashNames.add(key);continue;}
-    result.put(key,new Local(uri,name,rows.getString(2),rows.getLong(3),rows.getLong(4)));
+    result.put(key,new Local(uri,name,mime,modified,size));
    }
   }
+  if(recovery!=null&&!recovery.isEmpty())maintainRecovery(recovery.toArray(new DocumentFile[0]));
   return result;
+ }
+
+ private Local querySingleLocal(Uri documentUri){
+  String[] columns={Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_LAST_MODIFIED,Document.COLUMN_SIZE};
+  try(android.database.Cursor row=resolver.query(documentUri,columns,null,null,null)){
+   if(row==null||!row.moveToFirst())return null;
+   String name=row.getString(0);
+   if(name==null)return null;
+   return new Local(documentUri,name,row.getString(1),row.getLong(2),row.getLong(3));
+  }catch(Exception ignored){return null;}
+ }
+
+ private Map<String,JSONObject> receiptsUnder(String prefix){
+  Map<String,JSONObject> found=new HashMap<>();
+  for(Map.Entry<String,JSONObject> entry:receiptCache.entrySet()){
+   if(entry.getKey().startsWith(prefix))found.put(entry.getKey(),entry.getValue());
+  }
+  return found;
  }
 
  private static String key(String name){return name.toLowerCase(Locale.ROOT);}
@@ -150,8 +197,7 @@ final class FolderSync {
 
  private void walk(Uri parent,String remoteFolderId,String path,int depth)throws Exception{
   if(depth>32){conflict(path,"Folder nesting is too deep; skipped.");return;}
-  if(writable(resolver,Uri.parse(pair.local)))maintainRecovery(context,parent);
-  Map<String,Local> local=localChildren(parent);
+  Map<String,Local> local=localChildren(parent,rootWritable);
   Map<String,CloudDrive.RemoteItem> cloud=new LinkedHashMap<>();
   for(CloudDrive.RemoteItem row:drive.children(remoteFolderId)){
    String k=key(row.name);
@@ -168,7 +214,7 @@ final class FolderSync {
    String name=phone==null?remote.name:phone.name;
    String relative=path+name;
    if(clashNames.remove(key)){conflict(relative,"Two names differ only by capital letters; rename one. Skipped.");continue;}
-   if(reserved(name)||BackupRules.excluded(relative,pair.exclude)){excluded++;continue;}
+   if(reserved(name)||exclusions.matches(relative)){excluded++;continue;}
    boolean phoneFolder=phone!=null&&phone.directory();
    boolean cloudFolder=remote!=null&&remote.folder;
    if((phone!=null&&!phoneFolder&&(remote!=null||direction!=SyncDirection.DOWNLOAD))
@@ -183,7 +229,7 @@ final class FolderSync {
    }
    if(phoneFolder||cloudFolder){
     if(direction==SyncDirection.NEWEST&&pair.syncDeletions&&(phone==null)!=(remote==null)){
-     Map<String,JSONObject> known=Store.under(context,pairId,relative+"/");
+     Map<String,JSONObject> known=receiptsUnder(relative+"/");
      try{
       if(!known.isEmpty()&&(phone==null?deleteCloudFolder(remote,relative,known):deletePhoneFolder(remoteFolderId,phone,relative,known)))continue;
      }catch(CloudDrive.HttpError e){
@@ -212,6 +258,9 @@ final class FolderSync {
     excluded++;
     Store.history(context,pairId,relative+": skipped (over "+BackupRules.MAX_FILE_MIB+" MiB).");
    }
+   catch(FileNotFoundException|SecurityException unavailable){
+    conflict(relative,"Phone file became unavailable during sync.");
+   }
    catch(LocalConflict e){conflict(relative,e.getMessage());}
   }
  }
@@ -219,16 +268,18 @@ final class FolderSync {
  private void syncFile(Uri parent,String remoteFolderId,String name,String path,Local phone,CloudDrive.RemoteItem cloud)throws Exception{
   if(cloud==null&&direction==SyncDirection.DOWNLOAD)return;
   if(phone==null&&direction==SyncDirection.UPLOAD)return;
-  JSONObject receipt=Store.receipt(context,pairId,path);
+  JSONObject receipt=receiptCache.get(path);
   boolean cloudUnchanged=cloud!=null&&receipt!=null&&!cloud.versionTag.isEmpty()
    &&cloud.id.equals(receipt.optString("id"))&&cloud.versionTag.equals(receipt.optString("tag"))
    &&cloud.size==receipt.optLong("size",-2);
   boolean phoneUnchanged=phone!=null&&receipt!=null&&phone.modified>0
    &&phone.modified==receipt.optLong("phoneModified",-1)&&phone.size==receipt.optLong("size",-2);
-  // Small files can be overwritten in place without a visible SAF timestamp or size change.
-  if(phoneUnchanged&&phone.size<=2L*1024*1024){
-   CloudDrive.LocalDigest verifiedPhone=digestPhone(phone.uri,false,false);
-   phoneUnchanged=verifiedPhone.sha256.equals(receipt.optString("hash"));
+  CloudDrive.LocalDigest precomputedPhone=null;
+  boolean needFingerprint=phone!=null&&cloud!=null&&!cloud.fingerprint.isEmpty()&&cloud.size==phone.size;
+  // Small files can be overwritten in place within the same second without a visible SAF timestamp change.
+  if(phoneUnchanged&&needsSmallFileRehash(phone.size,phone.modified,receipt.optLong("syncedAt",0),System.currentTimeMillis())){
+   precomputedPhone=digestPhone(phone.uri,needFingerprint&&drive.wantsQuickXor(),needFingerprint&&drive.wantsMd5());
+   phoneUnchanged=precomputedPhone.sha256.equals(receipt.optString("hash"));
   }
   switch(pair.syncDeletions?direction.deletion(phone!=null,cloud!=null,receipt!=null,phoneUnchanged,cloudUnchanged):SyncDirection.Deletion.NONE){
    case DELETE_CLOUD: deleteCloud(remoteFolderId,name,path,cloud,receipt);return;
@@ -243,15 +294,20 @@ final class FolderSync {
   if(cloud!=null)BackupRules.requireFileSize(cloud.size);
   File local=null;
   try{
-   CloudDrive.LocalDigest phoneDigest=null;
-   if(phone!=null){
-    boolean needFingerprint=cloud!=null&&!cloud.fingerprint.isEmpty()&&cloud.size==phone.size;
-    phoneDigest=digestPhone(phone.uri,needFingerprint&&drive.wantsQuickXor(),needFingerprint&&drive.wantsMd5());
+   CloudDrive.LocalDigest phoneDigest=precomputedPhone;
+   if(phone!=null&&phoneDigest==null){
+    if(cloud==null&&direction!=SyncDirection.DOWNLOAD){
+     local=File.createTempFile("sync-phone-",".tmp",context.getCacheDir());
+     phoneDigest=stageAndDigest(phone.uri,local);
+    }else{
+     phoneDigest=digestPhone(phone.uri,needFingerprint&&drive.wantsQuickXor(),needFingerprint&&drive.wantsMd5());
+    }
    }
    String localHash=phoneDigest==null?null:phoneDigest.sha256;
-   CloudBackup backend=new CloudBackup(context,drive,pair,remoteFolderId,path,name);
+   CloudBackup backend=new CloudBackup(context,drive,pair,remoteFolderId,path,name,archiveCache);
    if(phone!=null&&direction!=SyncDirection.DOWNLOAD&&backend.hasCheckpoint(name,localHash)){
-    local=stageLocal(phone.uri,localHash);
+    if(local==null)local=stageLocal(phone.uri,localHash);
+    stage="Uploading";
     VersionedBackup.Item resumed=backend.resumeCreate(name,local,localHash);
     if(resumed!=null){remember(path,name,resumed,localHash,phone.modified);uploaded++;return;}
    }
@@ -275,6 +331,7 @@ final class FolderSync {
     case CONFLICT: conflict(path,"Different copies. Check their modification times before replacing either.");return;
     case UNCHANGED: remember(path,name,remote,localHash,phone.modified);unchanged++;return;
     case UPLOAD:
+     stage="Uploading";
      BackupCancellation.check();
      if(!stillSame(phone))throw new LocalConflict("Phone file changed during sync.");
      if(local==null)local=stageLocal(phone.uri,localHash);
@@ -292,27 +349,46 @@ final class FolderSync {
      uploaded++;
      return;
     case DOWNLOAD:
+     stage="Downloading";
      download(parent,remoteFolderId,name,path,phone,localHash,remote);
      downloaded++;
    }
   }finally{if(local!=null)local.delete();}
  }
 
+ static CloudDrive.LocalDigest digestFile(File file,boolean needQuickXor,boolean needMd5)throws Exception{
+  try(InputStream input=new FileInputStream(file)){
+   return digestStream(input,null,needQuickXor,needMd5);
+  }
+ }
+
  private CloudDrive.LocalDigest digestPhone(Uri uri,boolean needQuickXor,boolean needMd5)throws Exception{
+  try(InputStream input=resolver.openInputStream(uri)){
+   if(input==null)throw new IOException("Cannot read phone file");
+   return digestStream(input,null,needQuickXor,needMd5);
+  }
+ }
+
+ private CloudDrive.LocalDigest stageAndDigest(Uri uri,File target)throws Exception{
+  try(InputStream input=resolver.openInputStream(uri);OutputStream output=new FileOutputStream(target)){
+   if(input==null)throw new IOException("Cannot read phone file");
+   return digestStream(input,output,false,false);
+  }
+ }
+
+ private static CloudDrive.LocalDigest digestStream(InputStream input,OutputStream copy,boolean needQuickXor,boolean needMd5)throws Exception{
   MessageDigest sha=MessageDigest.getInstance("SHA-256");
   MessageDigest md5=needMd5?MessageDigest.getInstance("MD5"):null;
   QuickXorHash qx=needQuickXor?new QuickXorHash():null;
   long size=0;
-  try(InputStream input=resolver.openInputStream(uri)){
-   if(input==null)throw new IOException("Cannot read phone file");
-   byte[] buffer=new byte[65536];int count;
-   while((count=input.read(buffer))!=-1){
-    BackupCancellation.check();
-    size+=count;BackupRules.requireFileSize(size);
-    sha.update(buffer,0,count);
-    if(md5!=null)md5.update(buffer,0,count);
-    if(qx!=null)qx.update(buffer,0,count);
-   }
+  byte[] buffer=new byte[65536];int count;
+  while((count=input.read(buffer))!=-1){
+   BackupCancellation.check();
+   size+=count;BackupRules.requireFileSize(size);
+   sha.update(buffer,0,count);
+   if(md5!=null)md5.update(buffer,0,count);
+   if(qx!=null)qx.update(buffer,0,count);
+   if(copy!=null)copy.write(buffer,0,count);
   }
   return new CloudDrive.LocalDigest(hex(sha.digest()),qx==null?null:qx.digest(),md5==null?null:hex(md5.digest()),size);
  }
@@ -348,6 +424,15 @@ final class FolderSync {
 
  private void remember(String path,String name,VersionedBackup.Item item,String hash,long phoneModified)throws Exception{
   Store.receipt(context,pairId,path,name,new VersionedBackup.Receipt(item.id,item.tag,hash,item.size,item.fingerprint),phoneModified);
+  receiptCache.put(path,new JSONObject()
+   .put("phoneModified",phoneModified).put("pair",pairId).put("path",path).put("name",name)
+   .put("id",item.id).put("tag",item.tag==null?"":item.tag).put("hash",hash)
+   .put("size",item.size).put("remoteFingerprint",item.fingerprint).put("syncedAt",System.currentTimeMillis()));
+ }
+
+ private void forget(String path)throws Exception{
+  Store.forget(context,pairId,path);
+  receiptCache.remove(path);
  }
 
  private boolean deleteCloudFolder(CloudDrive.RemoteItem folder,String relative,Map<String,JSONObject> known)throws Exception{
@@ -408,11 +493,11 @@ final class FolderSync {
      if(input==null)throw new IOException("Cannot read phone file");
      hash=BackupRules.hash(input,output);
     }
-    new CloudBackup(context,drive,pair,remoteFolderId,receipt.getString("path"),phone.name).archiveLocal(copy,hash);
+    new CloudBackup(context,drive,pair,remoteFolderId,receipt.getString("path"),phone.name,archiveCache).archiveLocal(copy,hash);
    }finally{copy.delete();}
   }
   if(!DocumentsContract.deleteDocument(resolver,folder.uri))throw new LocalConflict("Phone storage could not delete the folder.");
-  for(Object[] entry:files)Store.forget(context,pairId,((JSONObject)entry[1]).getString("path"));
+  for(Object[] entry:files)forget(((JSONObject)entry[1]).getString("path"));
   Store.history(context,pairId,relative+"/: folder deleted on the phone because it was deleted on "+drive.providerName()+" ("+files.size()+" files kept in Version history).");
   deleted++;
   return true;
@@ -433,9 +518,9 @@ final class FolderSync {
  private void deleteCloud(String remoteFolderId,String name,String path,CloudDrive.RemoteItem cloud,JSONObject receipt)throws Exception{
   BackupCancellation.check();
   VersionedBackup.Item remote=cloud.toBackupItem();
-  new CloudBackup(context,drive,pair,remoteFolderId,path,name).archive(remote,receipt.getString("hash"));
+  new CloudBackup(context,drive,pair,remoteFolderId,path,name,archiveCache).archive(remote,receipt.getString("hash"));
   drive.delete(remote.id,remote.tag);
-  Store.forget(context,pairId,path);
+  forget(path);
   Store.history(context,pairId,path+": deleted from "+drive.providerName()+" (a copy is in Version history).");
   deleted++;
  }
@@ -449,11 +534,11 @@ final class FolderSync {
     if(input==null)throw new IOException("Cannot read phone file");
     hash=BackupRules.hash(input,output);
    }
-   new CloudBackup(context,drive,pair,remoteFolderId,path,name).archiveLocal(copy,hash);
+   new CloudBackup(context,drive,pair,remoteFolderId,path,name,archiveCache).archiveLocal(copy,hash);
   }finally{copy.delete();}
   String kept=HISTORY_PREFIX+UUID.randomUUID()+"-"+phone.name.substring(0,Math.min(80,phone.name.length()));
   if(DocumentsContract.renameDocument(resolver,phone.uri,kept)==null)throw new LocalConflict("Phone storage could not move the deleted file aside.");
-  Store.forget(context,pairId,path);
+  forget(path);
   Store.history(context,pairId,path+": deleted on "+drive.providerName()+"; phone copy kept as "+kept+" and in Version history.");
   deleted++;
  }
@@ -500,11 +585,12 @@ final class FolderSync {
     preserved=DocumentsContract.renameDocument(resolver,original.uri,previous);
     if(preserved==null)throw new LocalConflict("Phone storage cannot preserve the previous copy.");
    }
+   Local installed;
    try{
     Uri result=DocumentsContract.renameDocument(resolver,temporary,name);
     if(result==null)throw new LocalConflict("Phone storage could not publish the verified download.");
     published=true;
-    Local installed=localChildren(parent).get(key(name));
+    installed=querySingleLocal(result);
     if(installed==null||!name.equals(installed.name)||!result.equals(installed.uri))
      throw new LocalConflict("Phone storage used a different name for the download.");
    }catch(Exception error){
@@ -514,10 +600,11 @@ final class FolderSync {
     }
     throw error;
    }
-   maintainRecovery(context,parent);
-   if(previous!=null)Store.history(context,pairId,path+": previous phone copy saved as "+previous+".");
-   Local stored=localChildren(parent).get(key(name));
-   remember(path,name,remote,hash,stored==null?0:stored.modified);
+   if(previous!=null){
+    maintainRecovery(context,parent);
+    Store.history(context,pairId,path+": previous phone copy saved as "+previous+".");
+   }
+   remember(path,name,remote,hash,installed.modified);
   }finally{
    if(!published&&temporary!=null){
     try{DocumentsContract.deleteDocument(resolver,temporary);}catch(Exception ignored){}
@@ -536,7 +623,7 @@ final class FolderSync {
  private Uri makeDocument(Uri parent,String mime,String name)throws Exception{
   Uri result=DocumentsContract.createDocument(resolver,parent,mime,name);
   if(result==null)throw new IOException("Phone storage could not create a document");
-  Local created=localChildren(parent).get(key(name));
+  Local created=querySingleLocal(result);
   if(created==null||!name.equals(created.name)||!result.equals(created.uri))
    throw new LocalConflict("Phone storage changed the requested file name.");
   return result;

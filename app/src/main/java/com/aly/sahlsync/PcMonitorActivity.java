@@ -18,6 +18,15 @@ public final class PcMonitorActivity extends Activity {
  }
 
  private final ExecutorService io = Executors.newSingleThreadExecutor();
+ private final android.os.Handler refreshHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+ private volatile boolean fetching;
+ private final Runnable autoRefreshTask = new Runnable() {
+  @Override public void run() {
+   if (isDestroyed() || isFinishing()) return;
+   if (!fetching) refreshFromCloud();
+   refreshHandler.postDelayed(this, 15_000L);
+  }
+ };
  private LinearLayout heroCard, profilesContainer;
  private EditText folderInput;
  private TextView statusBanner;
@@ -36,7 +45,19 @@ public final class PcMonitorActivity extends Activity {
   refreshFromCloud();
  }
 
+ @Override protected void onResume() {
+  super.onResume();
+  refreshHandler.removeCallbacks(autoRefreshTask);
+  refreshHandler.postDelayed(autoRefreshTask, 15_000L);
+ }
+
+ @Override protected void onPause() {
+  refreshHandler.removeCallbacks(autoRefreshTask);
+  super.onPause();
+ }
+
  @Override protected void onDestroy() {
+  refreshHandler.removeCallbacksAndMessages(null);
   io.shutdownNow();
   super.onDestroy();
  }
@@ -101,6 +122,23 @@ public final class PcMonitorActivity extends Activity {
 
   // Google Drive status folder setting
   LinearLayout folderCard = SahlTheme.card(this);
+  java.util.List<GoogleAuth.Account> googleAccs = GoogleAuth.accounts(this);
+  if (googleAccs.size() > 1) {
+   folderCard.addView(SahlTheme.label(this, getString(R.string.pc_monitor_account), 14, SahlTheme.GOLD));
+   GoogleAuth.Account active = PcStatusClient.selectedAccount(this);
+   Button pickAccount = SahlTheme.compactSecondary(this, active == null ? "" : active.email, () -> {});
+   pickAccount.setOnClickListener(v -> {
+    String[] labels = new String[googleAccs.size()];
+    for (int i = 0; i < googleAccs.size(); i++) labels[i] = googleAccs.get(i).email;
+    Tr.builder(this).setTitle(getString(R.string.pc_monitor_account)).setItems(labels, (d, idx) -> {
+     GoogleAuth.Account chosen = googleAccs.get(idx);
+     PcStatusClient.setSelectedAccount(this, chosen.id);
+     pickAccount.setText(chosen.email);
+     refreshFromCloud();
+    }).setNegativeButton(getString(R.string.ui_77dfd2135f4d), null).show();
+   });
+   folderCard.addView(pickAccount);
+  }
   folderCard.addView(SahlTheme.label(this, "Google Drive status folder", 14, SahlTheme.GOLD));
   folderInput = new EditText(this);
   folderInput.setSingleLine(true);
@@ -221,11 +259,14 @@ public final class PcMonitorActivity extends Activity {
  }
 
  private void refreshFromCloud() {
+  if (fetching) return;
+  fetching = true;
   statusBanner.setText(Tr.t(this, "Checking Google Drive…"));
   io.execute(() -> {
    try {
     PcStatus fetched = PcStatusClient.fetch(getApplicationContext());
     runOnUiThread(() -> {
+     fetching = false;
      if (isDestroyed() || isFinishing()) return;
      current = fetched;
      statusBanner.setText("");
@@ -234,6 +275,7 @@ public final class PcMonitorActivity extends Activity {
    } catch (Exception e) {
     String msg = e.getMessage() == null ? "Could not fetch PC status." : e.getMessage();
     runOnUiThread(() -> {
+     fetching = false;
      if (isDestroyed() || isFinishing()) return;
      statusBanner.setText(msg);
     });

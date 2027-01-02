@@ -103,6 +103,40 @@ final class BackupNotifications {
    .build();
  }
 
+ static Notification buildRunningProgressNotification(Context context,String folderName,String detail,int percent,PendingIntent stop){
+  String safeFolder=safe(folderName,"Sahl Sync");
+  String safeDetail=safe(detail,"");
+  String contentTitle=Tr.t(context,"Backing up: ")+safeFolder;
+  String pillText=Tr.t(context,"Syncing");
+  boolean indeterminate=percent<0;
+  int clamped=indeterminate?0:Math.max(0,Math.min(100,percent));
+  String collapsedSubtitle=indeterminate?safeDetail:(clamped+"% · "+safeDetail);
+  String progressLabel=Tr.t(context,"Backup in progress");
+  String percentText=indeterminate?null:(clamped+"%");
+  RemoteViews collapsed=buildCollapsed(context,contentTitle,collapsedSubtitle,pillText,PillTone.GOLD,
+   true,clamped,indeterminate);
+  RemoteViews expanded=buildExpanded(context,contentTitle,null,pillText,PillTone.GOLD,
+   true,progressLabel,percentText,clamped,indeterminate,safeFolder,safeDetail);
+  Notification.Builder b=builder(context,RUNNING)
+   .setContentTitle(contentTitle)
+   .setContentText(safeDetail)
+   .setStyle(new Notification.DecoratedCustomViewStyle())
+   .setCustomContentView(collapsed)
+   .setCustomBigContentView(expanded)
+   .setOngoing(true)
+   .setOnlyAlertOnce(true)
+   .setShowWhen(false);
+  if(stop!=null)b.addAction(new Notification.Action.Builder(null,Tr.t(context,"Stop"),stop).build());
+  return b.build();
+ }
+
+ static void updateRunningProgress(Context context,int id,String folderName,String detail,int percent,PendingIntent stop){
+  if(!permitted(context))return;
+  NotificationManager manager=context.getSystemService(NotificationManager.class);
+  manager.createNotificationChannel(new NotificationChannel(RUNNING,"Backup in progress",NotificationManager.IMPORTANCE_LOW));
+  post(context,null,id,buildRunningProgressNotification(context,folderName,detail,percent,stop));
+ }
+
  /** Wi-Fi sync running in the background: live progress and a Stop button in the notification. */
  static ForegroundInfo lanRunning(Context context,int id,String title,String text,int done,int todo,PendingIntent stop){
   NotificationManager manager=context.getSystemService(NotificationManager.class);

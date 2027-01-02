@@ -115,6 +115,8 @@ final class Tr {
    "Google Drive status folder","مجلد الحالة على Google Drive","Save folder","حفظ المجلد",
    "Saved status folder.","تم حفظ مجلد الحالة.","Checking Google Drive…","جارٍ التحقق من Google Drive…",
    "Sending command to PC…","جارٍ إرسال الأمر إلى الكمبيوتر…","No active cloud profiles on PC.","لا توجد ملفات مزامنة نشطة على الكمبيوتر.",
+   "Backing up: ","جارٍ النسخ الاحتياطي: ","Queued","في الانتظار","Synced","متزامن","Checking files - ","جارٍ فحص الملفات - ",
+   "Uploading - ","جارٍ الرفع - ","Downloading - ","جارٍ التنزيل - ","Scanning - ","جارٍ الفحص - ",
    "Enable Phone Remote Monitor in Sahl Sync on your PC and sign in with Google Drive here.","فعّل مراقبة الهاتف عن بُعد في سهل للمزامنة على الكمبيوتر وسجّل الدخول إلى Google Drive هنا.",
   };
   for(int i=0;i<pairs.length;i+=2)AR.put(pairs[i],pairs[i+1]);

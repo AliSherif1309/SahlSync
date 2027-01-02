@@ -97,12 +97,46 @@ final class UploadSession {
   progress.onProgress(offset,length,resumed);
   try(RandomAccessFile input=new RandomAccessFile(file,"r")){
    byte[] bytes=new byte[CHUNK];
+   int chunkRetries=0;
    while(offset<length){
     BackupCancellation.check();
     int count=(int)Math.min(bytes.length,length-offset);
     input.seek(offset);
     input.readFully(bytes,0,count);
-    JSONObject response=request(url,bytes,count,offset,length);
+    JSONObject response;
+    try{
+     response=request(url,bytes,count,offset,length);
+     chunkRetries=0;
+    }catch(Exception error){
+     BackupCancellation.check();
+     if(error instanceof Graph.HttpError){
+      Graph.HttpError http=(Graph.HttpError)error;
+      if(http.status==404||http.status==410){
+       if(checkpointKey!=null)checkpoints.edit().remove(checkpointKey).apply();
+       throw error;
+      }
+     }
+     if(chunkRetries>=3||!BackupRetry.isRetryable(error))throw error;
+     long delay=BackupRetry.retryDelayMillis(error,chunkRetries);
+     chunkRetries++;
+     BackupRetry.sleepCancellable(delay);
+     try{
+      JSONObject status=request(url,null,0,0,length);
+      if(status.has("id")){
+       response=status;
+       chunkRetries=0;
+      }else{
+       offset=nextOffset(status,length);
+       progress.onProgress(offset,length,true);
+       continue;
+      }
+     }catch(Graph.HttpError statusError){
+      if(statusError.status==404||statusError.status==410){
+       if(checkpointKey!=null)checkpoints.edit().remove(checkpointKey).apply();
+      }
+      throw statusError;
+     }
+    }
     if(response.has("id")){
      if(!response.has("file")||response.optLong("size",-1)!=length)
       throw new IOException("OneDrive returned an incomplete upload result");
@@ -152,7 +186,7 @@ final class UploadSession {
     }
    }
    int status=connection.getResponseCode();
-   if(status<200||status>=300)throw new Graph.HttpError(status);
+   if(status<200||status>=300)throw new Graph.HttpError(status,connection.getHeaderField("Retry-After"));
    return readJson(connection);
   }catch(Graph.HttpError error){throw error;}
    catch(IOException error){throw new ConnectionFailure(error);}

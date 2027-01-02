@@ -83,7 +83,7 @@ final class FolderChangeWork {
   Data input=new Data.Builder().putString("pair",target.id).putLong(TICKET,ticket).build();
   OneTimeWorkRequest request=new OneTimeWorkRequest.Builder(worker)
    .setInputData(input).setConstraints(target.constraints).addTag(target.tag)
-   .setInitialDelay(2500,TimeUnit.MILLISECONDS).build();
+   .setInitialDelay(4000,TimeUnit.MILLISECONDS).build();
   return WorkManager.getInstance(context).enqueueUniqueWork(target.tag+"-"+ticket,ExistingWorkPolicy.KEEP,request);
  }
 

@@ -72,18 +72,34 @@ public final class LanWorker extends Worker {
    WorkManager.getInstance(context).createCancelPendingIntent(getId()));
  }
 
- private boolean foregroundAttempted;
+ private boolean foregroundAttempted,foregroundActive;
+ private long lastProgressMs,lastNotifMs;
  private void promote()throws InterruptedException{
   if(foregroundAttempted)return;
   foregroundAttempted=true;
-  try{setForegroundAsync(getForegroundInfo()).get();}
-  catch(java.util.concurrent.ExecutionException|IllegalStateException|SecurityException error){
+  try{
+   setForegroundAsync(getForegroundInfo()).get();
+   foregroundActive=true;
+  }catch(java.util.concurrent.ExecutionException|IllegalStateException|SecurityException error){
    android.util.Log.w("SahlSync","LAN foreground promotion rejected; continuing as scheduled work.",error);
   }
  }
  private void show(Context context,String title,String text){
-  String label=title+"\n"+Tr.t(context,text);
-  setProgressAsync(new Data.Builder().putString("label",label.length()>1500?label.substring(0,1500):label).build());
+  long now=System.currentTimeMillis();
+  if(now-lastProgressMs>=250){
+   lastProgressMs=now;
+   String label=title+"\n"+Tr.t(context,text);
+   setProgressAsync(new Data.Builder().putString("label",label.length()>1500?label.substring(0,1500):label).build());
+  }
+  if(foregroundActive&&now-lastNotifMs>=800&&BackupNotifications.permitted(context)){
+   lastNotifMs=now;
+   try{
+    android.app.Notification n=BackupNotifications.buildLanRunningNotification(context,
+     Tr.t(context,"Syncing with PC: ")+title,Tr.t(context,text),LanFolderSync.done,LanFolderSync.todo,
+     WorkManager.getInstance(context).createCancelPendingIntent(getId()));
+    context.getSystemService(android.app.NotificationManager.class).notify(0x2A11,n);
+   }catch(Exception ignored){}
+  }
  }
 
  @NonNull @Override public Result doWork(){

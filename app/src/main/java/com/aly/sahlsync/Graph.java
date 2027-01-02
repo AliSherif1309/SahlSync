@@ -52,6 +52,9 @@ final class Graph {
   return request(method,address,data,type,null);
  }
  JSONObject request(String method,String address,byte[] data,String type,String ifMatch)throws Exception{
+  if("GET".equals(method)){
+   return BackupRetry.executeWithRetry(3,()->authorization.send(token->sendJson(method,address,data,type,ifMatch,token)));
+  }
   return authorization.send(token->sendJson(method,address,data,type,ifMatch,token));
  }
  private JSONObject sendJson(String method,String address,byte[] data,String type,String ifMatch,String token)throws Exception{
@@ -64,7 +67,7 @@ final class Graph {
    c.setRequestMethod(method);c.setRequestProperty("Authorization","Bearer "+token);
    if(ifMatch!=null)c.setRequestProperty("If-Match",ifMatch);
    if(data!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type",type);c.setFixedLengthStreamingMode(data.length);try(OutputStream out=c.getOutputStream()){for(int offset=0;offset<data.length;offset+=65536){BackupCancellation.check();out.write(data,offset,Math.min(65536,data.length-offset));}}}
-   int status=c.getResponseCode(); if(status<200||status>=300)throw new HttpError(status);
+   int status=c.getResponseCode(); if(status<200||status>=300)throw new HttpError(status,c.getHeaderField("Retry-After"));
    try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
     byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>4*1024*1024)throw new IOException("Response too large");}
     return new JSONObject(out.size()==0?"{}":out.toString(StandardCharsets.UTF_8.name()));
@@ -74,7 +77,7 @@ final class Graph {
  void delete(String itemId,String eTag)throws Exception{request("DELETE",ROOT+"/me/drive/items/"+Uri.encode(itemId),null,null,eTag);}
  String contentHash(String itemId)throws Exception{
   String address=ROOT+"/me/drive/items/"+Uri.encode(itemId)+"/content";
-  return authorization.send(token->RemoteContent.sha256(address,token));
+  return BackupRetry.executeWithRetry(3,()->authorization.send(token->RemoteContent.sha256(address,token)));
  }
  JSONObject item(String parent,String name) throws Exception {return json("GET","/me/drive/items/"+Uri.encode(parent)+":/"+Uri.encode(name),null);}
  String folder(String parent,String name) throws Exception {
@@ -87,7 +90,7 @@ final class Graph {
  private String requireFolder(JSONObject item)throws Exception{if(!item.has("folder"))throw new IOException("A file blocks the destination folder");return item.getString("id");}
  String download(String itemId,File destination)throws Exception{
   String address=ROOT+"/me/drive/items/"+Uri.encode(itemId)+"/content";
-  return authorization.send(token->RemoteContent.download(address,token,destination));
+  return BackupRetry.executeWithRetry(3,()->authorization.send(token->RemoteContent.download(address,token,destination)));
  }
  boolean hasUploadCheckpoint(String parent,String name,String hash){
   if(uploads==null||hash==null)return false;
@@ -95,7 +98,7 @@ final class Graph {
   return uploads.hasCheckpoint(path,hash);
  }
  JSONObject resumeUpload(String parent,String name,File file,String hash)throws Exception{
-  if(uploads==null||file.length()<=10L*1024*1024)return null;
+  if(uploads==null||file.length()<=5L*1024*1024)return null;
   String path="/me/drive/items/"+Uri.encode(parent)+":/"+Uri.encode(name)+":";
   return uploads.resume(path,file,hash);
  }
@@ -104,12 +107,12 @@ final class Graph {
  }
  JSONObject upload(String parent,String name,File file,String hash) throws Exception {
   String path="/me/drive/items/"+Uri.encode(parent)+":/"+Uri.encode(name)+":";
-  if(uploads!=null&&file.length()>10L*1024*1024)return hash==null?uploads.create(path,file):uploads.create(path,file,hash);
+  if(uploads!=null&&file.length()>5L*1024*1024)return hash==null?uploads.create(path,file):uploads.create(path,file,hash);
   return putFile(ROOT+path+"/content?%40microsoft.graph.conflictBehavior=fail",file,"0");
  }
  JSONObject updateFile(String id,String expectedTag,File file)throws Exception{
   if(expectedTag==null||expectedTag.isEmpty())throw new IOException("Missing file tag");
-  if(uploads!=null&&file.length()>10L*1024*1024)return uploads.replace(id,expectedTag,file);
+  if(uploads!=null&&file.length()>5L*1024*1024)return uploads.replace(id,expectedTag,file);
   return putFile(ROOT+"/me/drive/items/"+Uri.encode(id)+"/content",file,expectedTag);
  }
  private JSONObject putFile(String address,File file,String ifMatch)throws Exception{
@@ -139,7 +142,7 @@ final class Graph {
     }
    }
    int status=connection.getResponseCode();
-   if(status<200||status>=300)throw new HttpError(status);
+   if(status<200||status>=300)throw new HttpError(status,connection.getHeaderField("Retry-After"));
    return UploadSession.readJson(connection);
   }finally{connection.disconnect();}
  }
@@ -150,7 +153,7 @@ final class Graph {
   JSONArray result=new JSONArray();String path="/me/drive/items/"+Uri.encode(parent)+"/children?$select=id,name,folder,file,size,createdDateTime,lastModifiedDateTime,eTag,remoteItem,package,parentReference&$top=200";
   int pages=0;
   while(path!=null){
-   if(++pages>50)throw new IOException("Too many folders; choose a smaller folder");
+   if(++pages>500)throw new IOException("Too many folders; choose a smaller folder");
    JSONObject page=json("GET",path,null);JSONArray items=page.getJSONArray("value");
    for(int i=0;i<items.length();i++)result.put(items.getJSONObject(i));
    String next=page.optString("@odata.nextLink","");

@@ -31,16 +31,30 @@ public final class BackupRules {
   int dot=name.lastIndexOf('.');
   return dot>0 ? name.substring(0,dot)+"--"+hash+name.substring(dot) : name+"--"+hash;
  }
- public static boolean excluded(String relative,String patterns){
+ static final class ExclusionMatcher {
+  private final List<java.util.regex.Pattern> compiled;
+  ExclusionMatcher(List<java.util.regex.Pattern> compiled){this.compiled=compiled;}
+  boolean matches(String relative){
+   for(java.util.regex.Pattern pattern:compiled)if(pattern.matcher(relative).matches())return true;
+   return false;
+  }
+ }
+ static ExclusionMatcher compileExclusions(String patterns){
+  if(patterns==null||patterns.trim().isEmpty())return new ExclusionMatcher(Collections.emptyList());
+  List<java.util.regex.Pattern> compiled=new ArrayList<>();
   for(String line:patterns.split("\\n")){
-   String pattern=line.trim(); if(pattern.isEmpty())continue;
+   String pattern=line.trim();if(pattern.isEmpty())continue;
    StringBuilder regex=new StringBuilder();
    for(char ch:pattern.toCharArray()){
     if(ch=='*')regex.append(".*");
     else if(ch=='?')regex.append('.');
     else regex.append(java.util.regex.Pattern.quote(String.valueOf(ch)));
    }
-   if(relative.matches(regex.toString()))return true;
-  } return false;
+   compiled.add(java.util.regex.Pattern.compile(regex.toString()));
+  }
+  return new ExclusionMatcher(compiled);
+ }
+ public static boolean excluded(String relative,String patterns){
+  return compileExclusions(patterns).matches(relative);
  }
 }

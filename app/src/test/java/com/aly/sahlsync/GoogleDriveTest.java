@@ -44,4 +44,14 @@ public class GoogleDriveTest {
    catch(java.io.IOException expected){}
   }
  }
+
+ @Test public void identifiesRateLimit403Errors(){
+  assertTrue(GoogleDriveDrive.isRateLimit403("{\"error\":{\"errors\":[{\"reason\":\"userRateLimitExceeded\"}]}}"));
+  assertTrue(GoogleDriveDrive.isRateLimit403("{\"error\":{\"errors\":[{\"reason\":\"rateLimitExceeded\"}]}}"));
+  assertTrue(GoogleDriveDrive.isRateLimit403("{\"error\":{\"errors\":[{\"reason\":\"sharingRateLimitExceeded\"}]}}"));
+  assertTrue(GoogleDriveDrive.isRateLimit403("{\"error\":{\"errors\":[{\"reason\":\"backendError\"}]}}"));
+  assertFalse(GoogleDriveDrive.isRateLimit403("{\"error\":{\"errors\":[{\"reason\":\"forbidden\"}]}}"));
+  assertFalse(GoogleDriveDrive.isRateLimit403(""));
+  assertFalse(GoogleDriveDrive.isRateLimit403(null));
+ }
 }

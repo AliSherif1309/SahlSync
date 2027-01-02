@@ -55,13 +55,17 @@ final class LanPeer {
  }
 
  private HttpsURLConnection connect(String route,String method)throws IOException{
+  return connect(route,method,30000);
+ }
+
+ private HttpsURLConnection connect(String route,String method,int readTimeoutMs)throws IOException{
   HttpsURLConnection connection=(HttpsURLConnection)new URL(address+route).openConnection(Proxy.NO_PROXY);
   connection.setSSLSocketFactory(sockets);
   // The certificate is authenticated by its pairing fingerprint.
   connection.setHostnameVerifier((name,session)->host.equals(name));
   connection.setInstanceFollowRedirects(false);
   connection.setConnectTimeout(10000);
-  connection.setReadTimeout(30000);
+  connection.setReadTimeout(readTimeoutMs);
   connection.setRequestMethod(method);
   connection.setRequestProperty("Authorization","Bearer "+token);
   return connection;
@@ -73,20 +77,22 @@ final class LanPeer {
  }
 
  JSONObject inventory()throws Exception{
-  HttpsURLConnection connection=connect("/v1/manifest","GET");
-  try{
-   check(connection);
-   try(InputStream input=connection.getInputStream();ByteArrayOutputStream output=new ByteArrayOutputStream()){
-    byte[] bytes=new byte[262144];
-    int count;
-    while((count=input.read(bytes))!=-1){
-     BackupCancellation.check();
-     if(output.size()+count>16*1024*1024)throw new IOException("PC inventory is too large.");
-     output.write(bytes,0,count);
+  return BackupRetry.executeWithRetry(3,()->{
+   HttpsURLConnection connection=connect("/v1/manifest","GET",180_000);
+   try{
+    check(connection);
+    try(InputStream input=connection.getInputStream();ByteArrayOutputStream output=new ByteArrayOutputStream()){
+     byte[] bytes=new byte[262144];
+     int count;
+     while((count=input.read(bytes))!=-1){
+      BackupCancellation.check();
+      if(output.size()+count>16*1024*1024)throw new IOException("PC inventory is too large.");
+      output.write(bytes,0,count);
+     }
+     return new JSONObject(output.toString("UTF-8"));
     }
-    return new JSONObject(output.toString("UTF-8"));
-   }
-  }finally{connection.disconnect();}
+   }finally{connection.disconnect();}
+  });
  }
 
  void enableResume(File cache,String key){
@@ -97,22 +103,25 @@ final class LanPeer {
 
  void upload(String name,File source,String hash,String expected)throws Exception{
   long length=source.length();
-  long offset=partial==null?0:uploadOffset(name,hash,expected,length);
-  HttpsURLConnection connection=connect("/v1/file"+pathQuery(name),"PUT");
-  try{
-   uploadHeaders(connection,hash,expected,length);
-   if(partial!=null)connection.setRequestProperty("X-Sahl-Offset",Long.toString(offset));
-   connection.setDoOutput(true);
-   connection.setFixedLengthStreamingMode(length-offset);
-   try(RandomAccessFile input=new RandomAccessFile(source,"r");OutputStream output=connection.getOutputStream()){
-    input.seek(offset);
-    byte[] bytes=new byte[262144];
-    int count;
-    long sent=offset;track(name,sent,length);
-    while((count=input.read(bytes))!=-1){BackupCancellation.check();output.write(bytes,0,count);sent+=count;moved=sent;}
-   }
-   check(connection);
-  }finally{connection.disconnect();}
+  BackupRetry.executeWithRetry(3,()->{
+   long offset=partial==null?0:uploadOffset(name,hash,expected,length);
+   HttpsURLConnection connection=connect("/v1/file"+pathQuery(name),"PUT",120_000);
+   try{
+    uploadHeaders(connection,hash,expected,length);
+    if(partial!=null)connection.setRequestProperty("X-Sahl-Offset",Long.toString(offset));
+    connection.setDoOutput(true);
+    connection.setFixedLengthStreamingMode(length-offset);
+    try(RandomAccessFile input=new RandomAccessFile(source,"r");OutputStream output=connection.getOutputStream()){
+     input.seek(offset);
+     byte[] bytes=new byte[262144];
+     int count;
+     long sent=offset;track(name,sent,length);
+     while((count=input.read(bytes))!=-1){BackupCancellation.check();output.write(bytes,0,count);sent+=count;moved=sent;}
+    }
+    check(connection);
+    return null;
+   }finally{connection.disconnect();}
+  });
  }
 
  private long uploadOffset(String name,String hash,String expected,long length)throws Exception{
@@ -140,36 +149,39 @@ final class LanPeer {
 
  void download(String name,File destination,String expected,long size)throws Exception{
   BackupRules.requireFileSize(size);
-  if(partial==null){
-   HttpsURLConnection connection=connect("/v1/file"+pathQuery(name),"GET");
-   try{
-    connection.setRequestProperty("If-Match",expected);
-    check(connection);
-    try(InputStream input=connection.getInputStream();OutputStream output=new FileOutputStream(destination)){
-     String hash=BackupRules.hash(input,output);
-     if(destination.length()<size)throw new EOFException("Download interrupted. Retry to continue.");
-     if(!expected.equals(hash)||destination.length()!=size)throw new Changed();
-    }
-   }finally{connection.disconnect();}
-   return;
-  }
-  String ticket=name+"\n"+expected+"\n"+size;
-  boolean matches=ticketFile.isFile()&&new String(java.nio.file.Files.readAllBytes(ticketFile.toPath()),StandardCharsets.UTF_8).equals(ticket);
-  if(!matches||partial.length()>size){
-   java.nio.file.Files.deleteIfExists(partial.toPath());
-   java.nio.file.Files.write(ticketFile.toPath(),ticket.getBytes(StandardCharsets.UTF_8));
-  }
-  long offset=partial.length();
-  try{
-   if(offset<size||!partial.isFile())receive(name,expected,size,offset);
-   try(InputStream input=new FileInputStream(partial);OutputStream output=new FileOutputStream(destination)){
-    if(!expected.equals(BackupRules.hash(input,output))||destination.length()!=size)throw new Changed();
+  BackupRetry.executeWithRetry(3,()->{
+   if(partial==null){
+    HttpsURLConnection connection=connect("/v1/file"+pathQuery(name),"GET",120_000);
+    try{
+     connection.setRequestProperty("If-Match",expected);
+     check(connection);
+     try(InputStream input=connection.getInputStream();OutputStream output=new FileOutputStream(destination)){
+      String hash=BackupRules.hash(input,output);
+      if(destination.length()<size)throw new EOFException("Download interrupted. Retry to continue.");
+      if(!expected.equals(hash)||destination.length()!=size)throw new Changed();
+     }
+    }finally{connection.disconnect();}
+    return null;
    }
-  }catch(Changed error){
+   String ticket=name+"\n"+expected+"\n"+size;
+   boolean matches=ticketFile.isFile()&&new String(java.nio.file.Files.readAllBytes(ticketFile.toPath()),StandardCharsets.UTF_8).equals(ticket);
+   if(!matches||partial.length()>size){
+    java.nio.file.Files.deleteIfExists(partial.toPath());
+    java.nio.file.Files.write(ticketFile.toPath(),ticket.getBytes(StandardCharsets.UTF_8));
+   }
+   long offset=partial.length();
+   try{
+    if(offset<size||!partial.isFile())receive(name,expected,size,offset);
+    try(InputStream input=new FileInputStream(partial);OutputStream output=new FileOutputStream(destination)){
+     if(!expected.equals(BackupRules.hash(input,output))||destination.length()!=size)throw new Changed();
+    }
+   }catch(Changed error){
+    clearDownload();
+    throw error;
+   }
    clearDownload();
-   throw error;
-  }
-  clearDownload();
+   return null;
+  });
  }
 
  private void clearDownload()throws IOException{
@@ -178,7 +190,7 @@ final class LanPeer {
  }
 
  private void receive(String name,String expected,long size,long offset)throws Exception{
-  HttpsURLConnection connection=connect("/v1/file"+pathQuery(name),"GET");
+  HttpsURLConnection connection=connect("/v1/file"+pathQuery(name),"GET",120_000);
   try{
    connection.setRequestProperty("If-Match",expected);
    if(offset>0)connection.setRequestProperty("Range","bytes="+offset+"-");
